@@ -107,10 +107,10 @@ class Settings(BaseSettings):
     }
 
     # ===== VyatSU website constants (centralized) =====
-    VYATSU_BASE_URL: str = "https://www.vyatsu.ru/"
-    SCHEDULE_URL: str = "https://www.vyatsu.ru/studentu-1/spravochnaya-informatsiya/raspisanie-zanyatiy-dlya-studentov.html"
-    OCCUPANCY_URL: str = "https://www.vyatsu.ru/studentu-1/spravochnaya-informatsiya/zanyatost-auditoriy.html"
-    TEACHER_URL: str = "https://www.vyatsu.ru/studentu-1/spravochnaya-informatsiya/teacher.html"
+    VYATSU_BASE_URL: str = "https://old.vyatsu.ru/"
+    SCHEDULE_URL: str = "https://old.vyatsu.ru/studentu-1/spravochnaya-informatsiya/raspisanie-zanyatiy-dlya-studentov.html"
+    OCCUPANCY_URL: str = "https://old.vyatsu.ru/studentu-1/spravochnaya-informatsiya/zanyatost-auditoriy.html"
+    TEACHER_URL: str = "https://old.vyatsu.ru/studentu-1/spravochnaya-informatsiya/teacher.html"
     # NOTE: vyatsu.ru tarpits browser-like User-Agents (request hangs until
     # timeout) but answers tool UAs. Verified 2026-09-23: curl/8.14.1 -> 200
     # in ~1.5s, while Chrome/Firefox/Wget/custom UAs all timed out.
