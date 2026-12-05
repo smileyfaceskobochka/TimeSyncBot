@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any, List, Optional, Set, Tuple
+from urllib.parse import quote
 
 import httpx
 
@@ -102,12 +103,18 @@ class TeacherGateway(ServerGateway):
         params: dict = {}
         if target_date is not None:
             params["date"] = target_date.isoformat()
-        result = await self._request("GET", f"/internal/teachers/{teacher_name}/schedule", params=params)
-        return list(result or {}).get("lessons") or []
+        encoded = quote(teacher_name, safe="")
+        result = await self._request("GET", f"/internal/teachers/{encoded}/schedule", params=params)
+        if not isinstance(result, dict):
+            return []
+        return list(result.get("lessons") or [])
 
     async def get_departments(self, teacher_name: str) -> List[str]:
-        result = await self._request("GET", f"/internal/teachers/{teacher_name}/departments")
-        return list(result or {}).get("departments") or []
+        encoded = quote(teacher_name, safe="")
+        result = await self._request("GET", f"/internal/teachers/{encoded}/departments")
+        if not isinstance(result, dict):
+            return []
+        return list(result.get("departments") or [])
 
     async def get_department(self, teacher_name: str) -> Optional[str]:
         departments = await self.get_departments(teacher_name)
@@ -117,10 +124,12 @@ class TeacherGateway(ServerGateway):
         params: dict = {}
         if target_date is not None:
             params["date"] = target_date.isoformat()
-        return await self._request("GET", f"/internal/teachers/{teacher_name}/report", params=params)
+        encoded = quote(teacher_name, safe="")
+        return await self._request("GET", f"/internal/teachers/{encoded}/report", params=params)
 
     async def get_curriculum(self, teacher_name: str) -> List[dict]:
-        return list(await self._request("GET", f"/internal/teachers/{teacher_name}/curriculum") or [])
+        encoded = quote(teacher_name, safe="")
+        return list(await self._request("GET", f"/internal/teachers/{encoded}/curriculum") or [])
 
 
 class ScheduleRepository(ServerGateway):

@@ -160,14 +160,20 @@ async def search_teachers_internal(q: str = Query(..., alias="q"), db=Depends(ge
 
 
 @router.get("/teachers/{teacher_name}/schedule")
-async def get_teacher_schedule_internal(teacher_name: str, date_str: str = Query(..., alias="date"), db=Depends(get_db)):
+async def get_teacher_schedule_internal(
+    teacher_name: str,
+    date_str: Optional[str] = Query(None, alias="date"),
+    db=Depends(get_db),
+):
     await teacher_mapping_manager.ensure_mapping()
-    current_date = date.fromisoformat(date_str)
-    lessons = await teacher_mapping_manager.fetch_teacher_lessons(teacher_name, current_date)
-    rep = teacher_mapping_manager.get_teacher_report_for_date(teacher_name, current_date)
-    departments = teacher_mapping_manager.get_teacher_departments(teacher_name) or [
-        teacher_mapping_manager.get_teacher_department(teacher_name)
-    ]
+    canonical = teacher_mapping_manager.resolve_teacher_name(teacher_name)
+    current_date = date.fromisoformat(date_str) if date_str else date.today()
+    lessons = await teacher_mapping_manager.fetch_teacher_lessons(canonical, current_date)
+    rep = teacher_mapping_manager.get_teacher_report_for_date(canonical, current_date)
+    primary_dept = teacher_mapping_manager.get_teacher_department(canonical)
+    departments = teacher_mapping_manager.get_teacher_departments(canonical) or (
+        [primary_dept] if primary_dept else []
+    )
     return {
         "lessons": lessons,
         "report": rep,
@@ -178,28 +184,42 @@ async def get_teacher_schedule_internal(teacher_name: str, date_str: str = Query
 @router.get("/teachers/{teacher_name}/departments")
 async def get_teacher_departments_internal(teacher_name: str, db=Depends(get_db)):
     await teacher_mapping_manager.ensure_mapping()
-    departments = teacher_mapping_manager.get_teacher_departments(teacher_name) or [
-        teacher_mapping_manager.get_teacher_department(teacher_name)
-    ]
+    canonical = teacher_mapping_manager.resolve_teacher_name(teacher_name)
+    primary_dept = teacher_mapping_manager.get_teacher_department(canonical)
+    departments = teacher_mapping_manager.get_teacher_departments(canonical) or (
+        [primary_dept] if primary_dept else []
+    )
     return {"departments": departments}
 
 
 @router.get("/teachers/{teacher_name}/report")
-async def get_teacher_report_internal(teacher_name: str, date_str: str = Query(..., alias="date"), db=Depends(get_db)):
+async def get_teacher_report_internal(
+    teacher_name: str,
+    date_str: Optional[str] = Query(None, alias="date"),
+    db=Depends(get_db),
+):
     await teacher_mapping_manager.ensure_mapping()
-    return teacher_mapping_manager.get_teacher_report_for_date(teacher_name, date.fromisoformat(date_str))
+    canonical = teacher_mapping_manager.resolve_teacher_name(teacher_name)
+    current_date = date.fromisoformat(date_str) if date_str else date.today()
+    return teacher_mapping_manager.get_teacher_report_for_date(canonical, current_date)
 
 
 @router.get("/teachers/{teacher_name}/curriculum")
 async def get_teacher_curriculum_internal(teacher_name: str, db=Depends(get_db)):
     await teacher_mapping_manager.ensure_mapping()
-    return teacher_mapping_manager.get_teacher_curriculum(teacher_name)
+    canonical = teacher_mapping_manager.resolve_teacher_name(teacher_name)
+    return teacher_mapping_manager.get_teacher_curriculum(canonical)
 
 
 @router.get("/teachers/{teacher_name}/lessons")
-async def get_teacher_lessons_internal(teacher_name: str, date_str: str = Query(..., alias="date"), db=Depends(get_db)):
+async def get_teacher_lessons_internal(
+    teacher_name: str,
+    date_str: Optional[str] = Query(None, alias="date"),
+    db=Depends(get_db),
+):
     repo: ScheduleRepository = ScheduleRepository(db)
-    return [l.model_dump(mode="json") for l in await repo.get_lessons_for_teacher(teacher_name, date.fromisoformat(date_str))]
+    current_date = date.fromisoformat(date_str) if date_str else date.today()
+    return [l.model_dump(mode="json") for l in await repo.get_lessons_for_teacher(teacher_name, current_date)]
 
 
 # ================= OCCUPANCY =================

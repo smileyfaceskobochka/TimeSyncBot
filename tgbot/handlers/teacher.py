@@ -105,7 +105,12 @@ async def teacher_search_cmd(message: Message, state: FSMContext):
 
 # ================= ОБРАБОТКА ВВОДА ФАМИЛИИ =================
 @teacher_router.message(ScheduleState.waiting_for_teacher, ~F.text.startswith("/"), ~F.text.in_({"📅 Сегодня", "📆 Завтра", "🗓 Неделя", "🏢 Аудитории", "👨‍🏫 Преподаватели", "⭐ Избранное", "🔎 Поиск группы", "⚙️ Настройки", "💬 Главное меню"}))
-async def teacher_search_surname(message: Message, state: FSMContext, user_repo: UserRepository):
+async def teacher_search_surname(
+    message: Message,
+    state: FSMContext,
+    user_repo: UserRepository,
+    teacher: TeacherGateway,
+):
     query = message.text.strip()
     surname = query.lower()
     if len(surname) < 3:
@@ -149,7 +154,7 @@ async def teacher_search_surname(message: Message, state: FSMContext, user_repo:
         user = await user_repo.get_user(message.from_user.id)
         is_fav = bool(user and single_name in user.favorite_teachers)
 
-        dept_names = (await teacher.get_departments(single_name)) or [await teacher.get_department(single_name)]
+        dept_names = await teacher.get_departments(single_name)
         rep = await teacher.get_report(single_name, today)
         html_url = rep.get("html_url") if rep else None
         xml_url = rep.get("xml_url") if rep else None
@@ -170,10 +175,11 @@ async def teacher_search_surname(message: Message, state: FSMContext, user_repo:
 # ================= ВЫБОР ИЗ СПИСКА НАЙДЕННЫХ ПРЕПОДАВАТЕЛЕЙ =================
 @teacher_router.callback_query(TeacherNav.filter(F.action == "view"))
 async def teacher_view_selected(
-    callback: CallbackQuery, 
-    callback_data: TeacherNav, 
-    state: FSMContext, 
-    user_repo: UserRepository
+    callback: CallbackQuery,
+    callback_data: TeacherNav,
+    state: FSMContext,
+    user_repo: UserRepository,
+    teacher: TeacherGateway,
 ):
     data = await state.get_data()
     teacher_names = data.get("teacher_names") or []
@@ -190,7 +196,7 @@ async def teacher_view_selected(
     user = await user_repo.get_user(callback.from_user.id)
     is_fav = bool(user and teacher_name in user.favorite_teachers)
 
-    dept_names = (await teacher.get_departments(teacher_name)) or [await teacher.get_department(teacher_name)]
+    dept_names = await teacher.get_departments(teacher_name)
     rep = await teacher.get_report(teacher_name, today)
     html_url = rep.get("html_url") if rep else None
     xml_url = rep.get("xml_url") if rep else None
@@ -208,10 +214,11 @@ async def teacher_view_selected(
 # ================= ПЕРЕКЛЮЧЕНИЕ ДНЯ (СЕГОДНЯ, ЗАВТРА, ДАТА ИЗ КАЛЕНДАРЯ) =================
 @teacher_router.callback_query(TeacherNav.filter(F.action == "day"))
 async def teacher_nav_day(
-    callback: CallbackQuery, 
-    callback_data: TeacherNav, 
-    state: FSMContext, 
-    user_repo: UserRepository
+    callback: CallbackQuery,
+    callback_data: TeacherNav,
+    state: FSMContext,
+    user_repo: UserRepository,
+    teacher: TeacherGateway,
 ):
     teacher_id = callback_data.target
     user = await user_repo.get_user(callback.from_user.id)
@@ -233,7 +240,7 @@ async def teacher_nav_day(
     lessons = await teacher.get_lessons(teacher_name, target_date)
     is_fav = bool(user and teacher_name in user.favorite_teachers)
 
-    dept_names = (await teacher.get_departments(teacher_name)) or [await teacher.get_department(teacher_name)]
+    dept_names = await teacher.get_departments(teacher_name)
     rep = await teacher.get_report(teacher_name, target_date)
     html_url = rep.get("html_url") if rep else None
     xml_url = rep.get("xml_url") if rep else None
@@ -265,10 +272,11 @@ async def teacher_nav_calendar(callback: CallbackQuery, callback_data: TeacherNa
 # ================= ПРОСМОТР ВСЕЙ НЕДЕЛИ =================
 @teacher_router.callback_query(TeacherNav.filter(F.action == "week"))
 async def teacher_nav_week(
-    callback: CallbackQuery, 
-    callback_data: TeacherNav, 
-    state: FSMContext, 
-    user_repo: UserRepository
+    callback: CallbackQuery,
+    callback_data: TeacherNav,
+    state: FSMContext,
+    user_repo: UserRepository,
+    teacher: TeacherGateway,
 ):
     teacher_id = callback_data.target
     user = await user_repo.get_user(callback.from_user.id)
@@ -288,7 +296,7 @@ async def teacher_nav_week(
         target_date = date.today()
 
     lessons = await teacher.get_lessons(teacher_name, target_date)
-    dept_names = (await teacher.get_departments(teacher_name)) or [await teacher.get_department(teacher_name)]
+    dept_names = await teacher.get_departments(teacher_name)
     rep = await teacher.get_report(teacher_name, target_date)
     html_url = rep.get("html_url") if rep else None
     xml_url = rep.get("xml_url") if rep else None
@@ -321,7 +329,8 @@ async def teacher_nav_curriculum(
     callback: CallbackQuery,
     callback_data: TeacherNav,
     state: FSMContext,
-    user_repo: UserRepository
+    user_repo: UserRepository,
+    teacher: TeacherGateway,
 ):
     teacher_id = callback_data.target
     user = await user_repo.get_user(callback.from_user.id)
@@ -415,10 +424,11 @@ async def teacher_nav_curriculum(
 # ================= ДОБАВЛЕНИЕ / УДАЛЕНИЕ ИЗ ИЗБРАННОГО =================
 @teacher_router.callback_query(TeacherNav.filter(F.action == "fav_toggle"))
 async def teacher_fav_toggle(
-    callback: CallbackQuery, 
-    callback_data: TeacherNav, 
-    state: FSMContext, 
-    user_repo: UserRepository
+    callback: CallbackQuery,
+    callback_data: TeacherNav,
+    state: FSMContext,
+    user_repo: UserRepository,
+    teacher: TeacherGateway,
 ):
     teacher_id = callback_data.target
     user = await user_repo.get_user(callback.from_user.id)
@@ -466,10 +476,11 @@ async def teacher_fav_toggle(
 # ================= ОТКРЫТИЕ ИЗ ИЗБРАННОГО =================
 @teacher_router.callback_query(TeacherNav.filter(F.action == "fav_open"))
 async def teacher_fav_open(
-    callback: CallbackQuery, 
-    callback_data: TeacherNav, 
-    state: FSMContext, 
-    user_repo: UserRepository
+    callback: CallbackQuery,
+    callback_data: TeacherNav,
+    state: FSMContext,
+    user_repo: UserRepository,
+    teacher: TeacherGateway,
 ):
     teacher_id = callback_data.target
     user = await user_repo.get_user(callback.from_user.id)

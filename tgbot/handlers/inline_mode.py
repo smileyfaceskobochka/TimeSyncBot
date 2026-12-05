@@ -170,17 +170,27 @@ async def handle_inline_query(
         )
 
     # 3. Поиск преподавателя
-    # Сначала ищем по локальной базе данных (мгновенный ответ < 10 мс)
+    # Сначала локальная база (мгновенно), при пустом результате — полное
+    # расписание через сервер (TeacherGateway); фоллбэк обратно на локальную БД.
     found_teachers = await schedule_repo.search_teachers(query)
-    logger.info(f"Found teachers in DB for '{query}': {found_teachers}")
-    
+    if not found_teachers and len(query) >= 2:
+        try:
+            found_teachers = await asyncio.wait_for(teacher.search(query), timeout=2.5)
+        except Exception as e:
+            logger.debug(f"Teacher server search skipped/timed out: {e}")
+
+    logger.info(f"Found teachers for '{query}': {found_teachers}")
+
     for t_name in found_teachers[:3]:
         if len(results) >= 8:
             break
-        t_lessons = await schedule_repo.get_lessons_for_teacher(t_name)
-        if not t_lessons:
-            dict_lessons = await teacher.get_lessons(t_name, today)
-        else:
+        try:
+            dict_lessons = await asyncio.wait_for(teacher.get_lessons(t_name, today), timeout=2.5)
+        except Exception:
+            dict_lessons = []
+
+        if not dict_lessons:
+            t_lessons = await schedule_repo.get_lessons_for_teacher(t_name)
             dict_lessons = [{
                 "date": l.date,
                 "pair_number": l.pair_number,
@@ -193,9 +203,9 @@ async def handle_inline_query(
                 "groups": l.group_name,
                 "raw_info": l.raw_info,
             } for l in t_lessons]
+
         dept_name = await teacher.get_department(t_name)
 
-        # Сегодня
         text_today = _clip(_format_teacher_day(t_name, dict_lessons, today, dept_name=dept_name))
         results.append(
             InlineQueryResultArticle(
@@ -208,7 +218,6 @@ async def handle_inline_query(
                 )
             )
         )
-        # Завтра
         text_tmrw = _clip(_format_teacher_day(t_name, dict_lessons, tomorrow, dept_name=dept_name))
         results.append(
             InlineQueryResultArticle(
@@ -221,29 +230,6 @@ async def handle_inline_query(
                 )
             )
         )
-
-    # Если в базе преподаватель не найден и результатов мало — быстрый поиск на сервере (до 1.8 сек)
-    if not found_teachers and len(query) >= 3 and len(results) < 8:
-        try:
-            matched_teachers = await asyncio.wait_for(teacher.search(query), timeout=1.8)
-            for teacher_name in matched_teachers[:3]:
-                if len(results) >= 8:
-                    break
-                t_lessons = await teacher.get_lessons(teacher_name, today)
-                text_teach = _clip(_format_teacher_day(teacher_name, t_lessons, today))
-                results.append(
-                    InlineQueryResultArticle(
-                        id=hashlib.md5(f"teach_net_{teacher_name}_{today.isoformat()}".encode()).hexdigest(),
-                        title=f"👨‍🏫 {teacher_name} — Сегодня",
-                        description=f"Расписание преподавателя {teacher_name} на сегодня",
-                        input_message_content=InputTextMessageContent(
-                            message_text=text_teach,
-                            parse_mode="HTML"
-                        )
-                    )
-                )
-        except Exception as e:
-            logger.debug(f"Quick teacher server search skipped/timed out: {e}")
 
     # 4. Никогда не отвечаем пустотой: иначе клиент показывает «нет результатов»
     # и кажется, что инлайн «не работает» (кейс @vyatsuts_bot Долженкова).
