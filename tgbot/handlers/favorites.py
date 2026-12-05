@@ -249,7 +249,7 @@ async def select_from_favorites(
     settings = user.settings if user and user.settings else None
     is_fav = bool(user and group_name in user.favorites)
     is_my = bool(user and user.group_name == group_name)
-    rooms_copy = service.format_locations(lessons)
+    rooms_copy = service.format_locations(lessons, settings=settings)
     
     await callback.message.edit_text(
         service.format_day(lessons, today, group_name, settings, is_predicted=is_predicted),

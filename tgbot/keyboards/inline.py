@@ -4,7 +4,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CopyTextBu
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from tgbot.database.models import User, UserSettings, GroupChat
 from tgbot.config import config
-from tgbot.keyboards.callback_data import GroupSelectCb, ScheduleNav, SettingCb, AdminCallback, FreeRoomsDate, MeetingCb, TeacherNav, GroupChatCb, FeedbackCb, DigestTimeCb, ReminderMinutesCb
+from tgbot.keyboards.callback_data import GroupSelectCb, ScheduleNav, SettingCb, AdminCallback, FreeRoomsDate, MeetingCb, TeacherNav, GroupChatCb, FeedbackCb, DigestTimeCb, ReminderMinutesCb, ElectiveCb
 def is_admin(user_id: int) -> bool: return user_id in config.ADMIN_IDS
 def get_week_calendar_kb(group: str, base_date: date = None) -> InlineKeyboardMarkup:
     if base_date is None:
@@ -258,11 +258,14 @@ def get_user_settings_kb(settings: UserSettings) -> InlineKeyboardMarkup:
 
     daily_time_str = getattr(settings, "notify_daily_time", "07:30")
     pre_min_str = f"{getattr(settings, 'notify_before_minutes', 15)} мин"
+    elec_count = len(getattr(settings, "selected_electives", []) or [])
+    elec_text = f"🔀 Дисциплины по выбору ({elec_count})" if elec_count else "🔀 Дисциплины по выбору"
 
     rows = [
         [btn("👨‍🏫 Показывать преподавателей", "show_teachers")],
         [btn("🏢 Показывать аудитории", "show_building")],
         [btn("⏸️ Показывать окна", "show_windows")],
+        [InlineKeyboardButton(text=elec_text, callback_data=ElectiveCb(action="menu").pack())],
         [btn(f"🔔 Утреннее расписание ({daily_time_str})", "notify_daily")],
         [
             InlineKeyboardButton(text="−30 мин", callback_data=DigestTimeCb(action="minus").pack()),
@@ -282,6 +285,39 @@ def get_user_settings_kb(settings: UserSettings) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="« Главное меню", callback_data="cmd_start")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def get_electives_settings_kb(blocks: List[List[str]], selected_electives: List[str]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    selected_set = {s.strip().lower() for s in selected_electives if s}
+
+    for b_idx, block in enumerate(blocks):
+        if len(blocks) > 1:
+            builder.row(
+                InlineKeyboardButton(text=f"— Блок {b_idx + 1} —", callback_data="noop")
+            )
+        for s_idx, subj in enumerate(block):
+            is_selected = subj.strip().lower() in selected_set
+            prefix = "✅ " if is_selected else "▫️ "
+            builder.row(
+                InlineKeyboardButton(
+                    text=f"{prefix}{subj}",
+                    callback_data=ElectiveCb(action="toggle", block=b_idx, idx=s_idx).pack(),
+                )
+            )
+
+    if selected_electives:
+        builder.row(
+            InlineKeyboardButton(
+                text="🔄 Сбросить выбор (показывать все)",
+                callback_data=ElectiveCb(action="reset").pack(),
+            )
+        )
+
+    builder.row(InlineKeyboardButton(text="« Назад к настройкам", callback_data="settings_menu"))
+    return builder.as_markup()
+
+
 def get_meeting_all_groups_kb(all_groups: list[str], selected_groups: list[str], page: int = 0) -> InlineKeyboardMarkup:
     """Постраничная клавиатура со списком всех групп"""
     ITEMS_PER_PAGE = 24 # Количество кнопок на 1 страницу (кратно 3)

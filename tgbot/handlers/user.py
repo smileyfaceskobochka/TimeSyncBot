@@ -219,7 +219,7 @@ async def handle_quick_schedule_text(
             d_lessons, is_pred = await schedule_repo.get_lessons_with_status(group_name, d)
             week_data.append((d, d_lessons, is_pred))
 
-        week_text = format_week_schedule_expandable(week_data, group_name, start_date, end_date)
+        week_text = format_week_schedule_expandable(week_data, group_name, start_date, end_date, settings=settings)
         await message.answer(
             week_text,
             reply_markup=get_schedule_hub_kb(group_name, current_date=start_date, is_favorite=is_fav, is_my_group=True)
@@ -228,7 +228,7 @@ async def handle_quick_schedule_text(
         target_date = date.today() + timedelta(days=1)
         lessons, is_predicted = await schedule_repo.get_lessons_with_status(group_name, target_date)
         day_text = service.format_day(lessons, target_date, group_name, settings, is_predicted=is_predicted)
-        rooms_copy = service.format_locations(lessons)
+        rooms_copy = service.format_locations(lessons, settings=settings)
         await message.answer(
             day_text,
             reply_markup=get_schedule_hub_kb(group_name, current_date=target_date, is_favorite=is_fav, is_my_group=True, rooms_copy_text=rooms_copy)
@@ -243,7 +243,7 @@ async def handle_quick_schedule_text(
             d_lessons, is_pred = await schedule_repo.get_lessons_with_status(group_name, d)
             week_data.append((d, d_lessons, is_pred))
 
-        week_text = format_week_schedule_expandable(week_data, group_name, start_date, end_date)
+        week_text = format_week_schedule_expandable(week_data, group_name, start_date, end_date, settings=settings)
         await message.answer(
             week_text,
             reply_markup=get_schedule_hub_kb(group_name, current_date=start_date, is_favorite=is_fav, is_my_group=True)
@@ -252,7 +252,7 @@ async def handle_quick_schedule_text(
         target_date = date.today()
         lessons, is_predicted = await schedule_repo.get_lessons_with_status(group_name, target_date)
         day_text = service.format_day(lessons, target_date, group_name, settings, is_predicted=is_predicted)
-        rooms_copy = service.format_locations(lessons)
+        rooms_copy = service.format_locations(lessons, settings=settings)
         await message.answer(
             day_text,
             reply_markup=get_schedule_hub_kb(group_name, current_date=target_date, is_favorite=is_fav, is_my_group=True, rooms_copy_text=rooms_copy)
@@ -470,7 +470,7 @@ async def change_group(
     settings = user.settings if user else None
     is_fav = bool(user and group_name in user.favorites)
     is_my = bool(user and user.group_name == group_name)
-    rooms_copy = service.format_locations(lessons)
+    rooms_copy = service.format_locations(lessons, settings=settings)
 
     await callback.message.edit_text(
         service.format_day(lessons, today, group_name, settings, is_predicted=is_predicted),

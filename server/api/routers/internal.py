@@ -103,6 +103,12 @@ async def get_all_group_names_internal(db=Depends(get_db)):
     return await repo.get_all_group_names()
 
 
+@router.get("/schedule/electives")
+async def get_group_electives_internal(group: str = Query(...), db=Depends(get_db)):
+    repo: ScheduleRepository = ScheduleRepository(db)
+    return await repo.get_group_electives(group)
+
+
 @router.get("/schedule/groups/{group_name}/has-lessons")
 async def has_lessons_for_group_internal(group_name: str, db=Depends(get_db)):
     repo: ScheduleRepository = ScheduleRepository(db)

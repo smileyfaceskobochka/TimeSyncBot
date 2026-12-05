@@ -567,6 +567,52 @@ class ScheduleRepository(BaseRepository):
                 logging.info(f"🧹 База: Удалены занятия старше {cutoff_date}")
         await asyncio.to_thread(_sync_cleanup)
 
+    async def get_group_electives(self, group_name: str) -> List[List[str]]:
+        """
+        Возвращает сгруппированные блоки дисциплин по выбору для группы:
+        [[предмет1, предмет2, ...], ...]
+        """
+        if not group_name:
+            return []
+
+        def _sync_get():
+            from core.services import clean_lesson_meta
+
+            with self.db_manager.get_session() as session:
+                stmt = select(Lesson).where(Lesson.group_name == group_name)
+                lessons = list(session.execute(stmt).scalars().all())
+
+            slot_subjects: dict[tuple[str, int], set[str]] = {}
+            for l in lessons:
+                p_num = l.pair_number
+                if not p_num and l.start_time in config.TIME_SLOTS:
+                    p_num = config.TIME_SLOTS[l.start_time]
+                if not p_num:
+                    continue
+                clean_s, _ = clean_lesson_meta(l)
+                if clean_s:
+                    slot_subjects.setdefault((l.date, p_num), set()).add(clean_s)
+
+            elective_sets = [subjs for subjs in slot_subjects.values() if len(subjs) > 1]
+            if not elective_sets:
+                return []
+
+            blocks: List[set[str]] = []
+            for s_set in elective_sets:
+                merged = set(s_set)
+                remaining: List[set[str]] = []
+                for existing in blocks:
+                    if existing & merged:
+                        merged |= existing
+                    else:
+                        remaining.append(existing)
+                remaining.append(merged)
+                blocks = remaining
+
+            return sorted([sorted(b) for b in blocks], key=lambda x: x[0])
+
+        return await asyncio.to_thread(_sync_get)
+
 class OccupancyRepository(BaseRepository):
     async def get_occupied_rooms(self, target_date: date, pair_number: int, building: Optional[str] = None) -> Set[str]:
         def _sync_get():

@@ -2,7 +2,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional, List, Dict, Any
 from sqlmodel import SQLModel, Field, Relationship, JSON, Column
-from pydantic import BaseModel
+from pydantic import BaseModel, Field as PydanticField
 import json
 
 class UserSettings(BaseModel):
@@ -13,6 +13,8 @@ class UserSettings(BaseModel):
     notify_daily_time: str = "07:30"
     notify_before_lesson: bool = False
     notify_before_minutes: int = 15
+    selected_electives: List[str] = PydanticField(default_factory=list)
+    hidden_electives: List[str] = PydanticField(default_factory=list)
 
 class User(SQLModel, table=True):
     telegram_id: int = Field(primary_key=True)

@@ -135,6 +135,12 @@ class ScheduleRepository(ServerGateway):
     async def get_all_group_names(self) -> List[str]:
         return list(await self._request("GET", "/internal/schedule/groups/all") or [])
 
+    async def get_group_electives(self, group_name: str) -> List[List[str]]:
+        if not group_name:
+            return []
+        result = await self._request("GET", "/internal/schedule/electives", params={"group": group_name})
+        return list(result or [])
+
     async def search_groups(self, query: str) -> List[str]:
         return list(await self._request("GET", "/internal/schedule/search/groups", params={"q": query}) or [])
 

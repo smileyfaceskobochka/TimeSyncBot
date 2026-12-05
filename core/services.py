@@ -95,6 +95,45 @@ class ScheduleService:
             
         return "\n".join(parts)
 
+    @staticmethod
+    def filter_lessons_by_settings(
+        lessons: List[Lesson],
+        settings: Optional[UserSettings] = None
+    ) -> List[Lesson]:
+        if settings is None or isinstance(settings, dict):
+            settings = UserSettings(**settings) if isinstance(settings, dict) else UserSettings()
+
+        if not settings.selected_electives and not settings.hidden_electives:
+            return lessons
+
+        selected_norm = {s.strip().lower() for s in settings.selected_electives if s and s.strip()}
+        hidden_norm = {s.strip().lower() for s in settings.hidden_electives if s and s.strip()}
+
+        by_pair: Dict[Optional[int], List[Tuple[Lesson, str]]] = {}
+        for l in lessons:
+            clean_s, _ = clean_lesson_meta(l)
+            p_num = l.pair_number
+            if not p_num and l.start_time in config.TIME_SLOTS:
+                p_num = config.TIME_SLOTS[l.start_time]
+            by_pair.setdefault(p_num, []).append((l, clean_s))
+
+        filtered: List[Lesson] = []
+        for _, items in by_pair.items():
+            subjs_in_pair = {cs.lower() for _, cs in items if cs}
+            has_selected_in_pair = bool(subjs_in_pair & selected_norm)
+
+            for l, cs in items:
+                cs_low = cs.lower()
+                if len(subjs_in_pair) > 1 and has_selected_in_pair:
+                    if cs_low in selected_norm:
+                        filtered.append(l)
+                elif cs_low in hidden_norm and cs_low not in selected_norm:
+                    continue
+                else:
+                    filtered.append(l)
+
+        return filtered
+
     def format_day(
         self,
         lessons: List[Lesson],
@@ -103,12 +142,14 @@ class ScheduleService:
         settings: Optional[UserSettings] = None,
         is_predicted: bool = False
     ) -> str:
-        if settings is None:
-            settings = UserSettings()
+        if settings is None or isinstance(settings, dict):
+            settings = UserSettings(**settings) if isinstance(settings, dict) else UserSettings()
 
         header = f"📅 <b>{date_obj.strftime('%d.%m.%Y')}</b> ({group_name})"
         if is_predicted:
             header += "\n🔮 <i>Предполагаемое расписание (не официальное!)</i>"
+
+        lessons = self.filter_lessons_by_settings(lessons, settings)
 
         if not lessons:
             return f"{header}\n\n🎉 Пар нет!"
@@ -188,12 +229,13 @@ class ScheduleService:
                 lessons_by_subj.setdefault(clean_s, []).append((l, clean_s, clean_t))
 
             # Если внутри одной пары несколько РАЗНЫХ предметов -> это элективные дисциплины (траектории)
+            # Пустая строка между дисциплинами по выбору отделяет их друг от друга.
             if len(lessons_by_subj) > 1:
                 lines.append(f"\n<b>{p_num} {icon} {start} - {end}</b> • 🔀 <i>Дисциплины по выбору:</i>")
                 for clean_s, sub_list in lessons_by_subj.items():
                     if len(sub_list) == 1:
                         l, _, clean_t = sub_list[0]
-                        c_str = f" ({l.class_type})" if l.class_type else ""
+                        c_str = f"\n{l.class_type}" if l.class_type else ""
                         meta = []
                         if l.subgroup:
                             meta.append(f"👥 {l.subgroup.lstrip('0')} п/г")
@@ -204,12 +246,12 @@ class ScheduleService:
                             r_str = l.room or ""
                             loc = f"{b_str}-{r_str}" if b_str and r_str else (b_str or r_str)
                             meta.append(f"📍 {loc}")
-                        meta_str = (" | " + " | ".join(meta)) if meta else ""
-                        lines.append(f"▫️ <b>{clean_s}</b>{c_str}{meta_str}")
+                        meta_str = ("\n" + " | ".join(meta)) if meta else ""
+                        lines.append(f"\n▫️ <b>{clean_s}</b>{c_str}{meta_str}")
                     else:
                         first_track_l, _, _ = sub_list[0]
-                        c_str = f" ({first_track_l.class_type})" if first_track_l.class_type else ""
-                        lines.append(f"▫️ <b>{clean_s}</b>{c_str}")
+                        c_str = f"\n{first_track_l.class_type}" if first_track_l.class_type else ""
+                        lines.append(f"\n▫️ <b>{clean_s}</b>{c_str}")
                         for l, _, clean_t in sub_list:
                             meta = []
                             if l.subgroup:
@@ -284,9 +326,13 @@ class ScheduleService:
         return "\n".join(lines)
 
     @staticmethod
-    def format_locations(lessons: List[Lesson]) -> Optional[str]:
+    def format_locations(
+        lessons: List[Lesson],
+        settings: Optional[UserSettings] = None
+    ) -> Optional[str]:
         """Формирует компактный текст со списком корпусов и аудиторий для CopyTextButton."""
         from collections import defaultdict
+        lessons = ScheduleService.filter_lessons_by_settings(lessons, settings)
         grouped: defaultdict[str, list[str]] = defaultdict(list)
         for l in lessons:
             bld = (l.building or "").strip()
@@ -329,6 +375,7 @@ def format_week_schedule_expandable(
     group_name: str,
     start_date: date,
     end_date: date,
+    settings: Optional[UserSettings] = None,
 ) -> str:
     """Недельное расписание: занятия каждого дня обёрнуты в <blockquote expandable>."""
     title = (
@@ -346,18 +393,19 @@ def format_week_schedule_expandable(
         day_date, lessons, is_predicted = _unpack_week_day(
             raw, start_date + timedelta(days=offset)
         )
+        filtered_lessons = service.filter_lessons_by_settings(lessons, settings)
 
         header = f"📅 <b>{WEEKDAY_NAMES[day_date.weekday()]} ({day_date.strftime('%d.%m')})"
         if day_date == today:
             header += " — сегодня"
         header += "</b>"
 
-        if not lessons:
+        if not filtered_lessons:
             blocks.append(f"{header}\n<i>Пар нет</i>")
             continue
 
-        lessons_count += len(lessons)
-        body = service.format_day(lessons, day_date, group_name, is_predicted=is_predicted)
+        lessons_count += len(filtered_lessons)
+        body = service.format_day(filtered_lessons, day_date, group_name, settings=settings, is_predicted=is_predicted)
         body = body.split("\n", 1)[1].strip() if "\n" in body else body
 
         blocks.append(f"{header}\n<blockquote expandable>\n{body}\n</blockquote>")

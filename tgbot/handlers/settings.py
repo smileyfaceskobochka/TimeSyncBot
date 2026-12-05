@@ -1,9 +1,10 @@
 from aiogram import Router, F
-from aiogram.types import Message, CallbackQuery
+from aiogram.types import Message, CallbackQuery, InlineKeyboardButton
 from aiogram.filters import Command
-from tgbot.database.repositories import UserRepository
-from tgbot.keyboards.inline import get_user_settings_kb
-from tgbot.keyboards.callback_data import SettingCb, DigestTimeCb, ReminderMinutesCb
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+from tgbot.database.repositories import UserRepository, ScheduleRepository
+from tgbot.keyboards.inline import get_user_settings_kb, get_electives_settings_kb
+from tgbot.keyboards.callback_data import SettingCb, DigestTimeCb, ReminderMinutesCb, ElectiveCb
 
 settings_router = Router()
 
@@ -20,6 +21,17 @@ def _shift_time(hhmm: str, delta_minutes: int = 30) -> str:
 
 def _shift_minutes(cur: int, delta: int = 5, lo: int = 0, hi: int = 60) -> int:
     return max(lo, min(hi, cur + delta))
+
+
+def _compute_hidden_electives(blocks: list[list[str]], selected: list[str]) -> list[str]:
+    selected_set = {s.strip().lower() for s in selected if s}
+    hidden: list[str] = []
+    for block in blocks:
+        if any(s.strip().lower() in selected_set for s in block):
+            for s in block:
+                if s.strip().lower() not in selected_set and s not in hidden:
+                    hidden.append(s)
+    return hidden
 
 @settings_router.callback_query(F.data == "settings_menu")
 async def settings_menu(callback: CallbackQuery, user_repo: UserRepository):
@@ -82,3 +94,96 @@ async def change_reminder_minutes(callback: CallbackQuery, callback_data: Remind
 
     await callback.message.edit_reply_markup(reply_markup=get_user_settings_kb(user.settings))
     await callback.answer(f"Грань напоминания: {user.settings.notify_before_minutes} мин")
+
+
+@settings_router.callback_query(ElectiveCb.filter(F.action == "menu"))
+async def electives_menu(
+    callback: CallbackQuery,
+    user_repo: UserRepository,
+    schedule_repo: ScheduleRepository,
+):
+    user = await user_repo.get_user(callback.from_user.id)
+    if not user or not user.group_name:
+        return await callback.answer("⚠️ Сначала привяжите учебную группу через поиск!", show_alert=True)
+
+    blocks = await schedule_repo.get_group_electives(user.group_name)
+    if not blocks:
+        builder = InlineKeyboardBuilder()
+        builder.row(InlineKeyboardButton(text="« Назад к настройкам", callback_data="settings_menu"))
+        await callback.message.edit_text(
+            f"🔀 <b>Дисциплины по выбору ({user.group_name})</b>\n\n"
+            "Для вашей группы дисциплины по выбору не найдены.",
+            reply_markup=builder.as_markup(),
+        )
+        return await callback.answer()
+
+    await callback.message.edit_text(
+        f"🔀 <b>Дисциплины по выбору ({user.group_name})</b>\n\n"
+        "Выберите свой предмет в каждом блоке — в расписании будет отображаться только он:",
+        reply_markup=get_electives_settings_kb(blocks, user.settings.selected_electives),
+    )
+    await callback.answer()
+
+
+@settings_router.callback_query(ElectiveCb.filter(F.action == "toggle"))
+async def toggle_elective(
+    callback: CallbackQuery,
+    callback_data: ElectiveCb,
+    user_repo: UserRepository,
+    schedule_repo: ScheduleRepository,
+):
+    user = await user_repo.get_user(callback.from_user.id)
+    if not user or not user.group_name:
+        return await callback.answer("Пользователь или группа не найдены", show_alert=True)
+
+    blocks = await schedule_repo.get_group_electives(user.group_name)
+    if callback_data.block >= len(blocks) or callback_data.idx >= len(blocks[callback_data.block]):
+        return await callback.answer("Список дисциплин обновился, откройте меню заново.", show_alert=True)
+
+    block = blocks[callback_data.block]
+    chosen = block[callback_data.idx]
+
+    settings = user.settings
+    selected = list(settings.selected_electives or [])
+    block_lower = {s.strip().lower() for s in block}
+
+    if chosen.strip().lower() in {s.strip().lower() for s in selected}:
+        selected = [s for s in selected if s.strip().lower() != chosen.strip().lower()]
+        answer_text = f"❌ Снято: {chosen}"
+    else:
+        selected = [s for s in selected if s.strip().lower() not in block_lower]
+        selected.append(chosen)
+        answer_text = f"✅ Выбрано: {chosen}"
+
+    settings.selected_electives = selected
+    settings.hidden_electives = _compute_hidden_electives(blocks, selected)
+    user.settings = settings
+    await user_repo.upsert_user(user)
+
+    await callback.message.edit_reply_markup(
+        reply_markup=get_electives_settings_kb(blocks, selected)
+    )
+    await callback.answer(answer_text)
+
+
+@settings_router.callback_query(ElectiveCb.filter(F.action == "reset"))
+async def reset_electives(
+    callback: CallbackQuery,
+    user_repo: UserRepository,
+    schedule_repo: ScheduleRepository,
+):
+    user = await user_repo.get_user(callback.from_user.id)
+    if not user or not user.group_name:
+        return await callback.answer("Пользователь не найден", show_alert=True)
+
+    blocks = await schedule_repo.get_group_electives(user.group_name)
+    settings = user.settings
+    settings.selected_electives = []
+    settings.hidden_electives = []
+    user.settings = settings
+    await user_repo.upsert_user(user)
+
+    await callback.message.edit_reply_markup(
+        reply_markup=get_electives_settings_kb(blocks, [])
+    )
+    await callback.answer("🔄 Выбор сброшен, показываются все дисциплины")

@@ -46,3 +46,8 @@ class GroupChatCb(CallbackData, prefix="grp_chat"):
 class FeedbackCb(CallbackData, prefix="fb"):
     action: str
     user_id: int = 0
+
+class ElectiveCb(CallbackData, prefix="elec"):
+    action: str  # "menu" | "toggle" | "reset"
+    block: int = 0
+    idx: int = 0

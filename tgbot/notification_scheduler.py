@@ -218,23 +218,23 @@ class NotificationSchedulerService(ParserSchedulerService):
                 lessons, _ = await self.schedule_repo.get_lessons_with_status(grp_name, today)
                 if not lessons:
                     continue
-                for lesson in lessons:
-                    p_num = lesson.pair_number
-                    start_str = lesson.start_time
-                    if not start_str and p_num in bot_config.STANDARD_PAIR_STARTS:
-                        start_str = bot_config.STANDARD_PAIR_STARTS[p_num]
-                    if not start_str or ":" not in start_str:
-                        continue
-                    try:
-                        sh, sm = map(int, start_str.split(":")[:2])
-                        lesson_dt = now.replace(hour=sh, minute=sm, second=0, microsecond=0)
-                    except ValueError:
-                        continue
+                for user in u_list:
+                    target_lead = getattr(user.settings, "notify_before_minutes", 15)
+                    user_lessons = service.filter_lessons_by_settings(lessons, user.settings)
+                    for lesson in user_lessons:
+                        p_num = lesson.pair_number
+                        start_str = lesson.start_time
+                        if not start_str and p_num in bot_config.STANDARD_PAIR_STARTS:
+                            start_str = bot_config.STANDARD_PAIR_STARTS[p_num]
+                        if not start_str or ":" not in start_str:
+                            continue
+                        try:
+                            sh, sm = map(int, start_str.split(":")[:2])
+                            lesson_dt = now.replace(hour=sh, minute=sm, second=0, microsecond=0)
+                        except ValueError:
+                            continue
 
-                    diff_minutes = int((lesson_dt - now).total_seconds() / 60)
-
-                    for user in u_list:
-                        target_lead = getattr(user.settings, "notify_before_minutes", 15)
+                        diff_minutes = int((lesson_dt - now).total_seconds() / 60)
                         if 0 <= diff_minutes <= target_lead:
                             alert_key = (today_str, user.telegram_id, p_num or lesson.subject)
                             if alert_key in self._sent_lesson_alerts:

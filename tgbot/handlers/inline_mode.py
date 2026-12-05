@@ -83,7 +83,7 @@ async def handle_inline_query(
                 d = monday + timedelta(days=i)
                 d_lessons, is_p = await schedule_repo.get_lessons_with_status(user.group_name, d)
                 my_week_data.append((d, d_lessons, is_p))
-            text_week = format_week_schedule_expandable(my_week_data, user.group_name, monday, sunday)
+            text_week = format_week_schedule_expandable(my_week_data, user.group_name, monday, sunday, settings=user.settings)
             results.append(
                 InlineQueryResultArticle(
                     id=f"my_week_{monday.isoformat()}",

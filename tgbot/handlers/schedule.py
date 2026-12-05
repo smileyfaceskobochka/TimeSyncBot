@@ -102,7 +102,7 @@ async def show_schedule_for_group(
     lessons, is_predicted = await schedule_repo.get_lessons_with_status(group_name, target_date)
     is_fav = bool(user and group_name in user.favorites)
     is_my = bool(user and user.group_name == group_name)
-    rooms_copy = service.format_locations(lessons)
+    rooms_copy = service.format_locations(lessons, settings=settings)
 
     await callback.message.edit_text(
         service.format_day(lessons, target_date, group_name, settings, is_predicted=is_predicted),
@@ -132,7 +132,7 @@ async def navigate_schedule(
     from aiogram.exceptions import TelegramBadRequest
     
     user = await user_repo.get_user(callback.from_user.id)
-    settings = user.settings if user else {}
+    settings = user.settings if user and user.settings else None
     current = date.fromisoformat(callback_data.current_date)
     group = callback_data.group
 
@@ -157,7 +157,7 @@ async def navigate_schedule(
             lessons, is_predicted = await schedule_repo.get_lessons_with_status(group, day_date)
             week_data.append((day_date, lessons, is_predicted))
 
-        week_text = format_week_schedule_expandable(week_data, group, start_date, end_date)
+        week_text = format_week_schedule_expandable(week_data, group, start_date, end_date, settings=settings)
         is_fav = bool(user and group in user.favorites)
         is_my = bool(user and user.group_name == group)
 
@@ -186,7 +186,7 @@ async def navigate_schedule(
         
         is_fav = bool(user and group in user.favorites)
         is_my = bool(user and user.group_name == group)
-        rooms_copy = service.format_locations(lessons)
+        rooms_copy = service.format_locations(lessons, settings=settings)
 
         try:
             await callback.message.edit_text(
@@ -226,7 +226,7 @@ async def navigate_schedule(
     lessons, is_predicted = await schedule_repo.get_lessons_with_status(group, new_date)
     is_fav = bool(user and group in user.favorites)
     is_my = bool(user and user.group_name == group)
-    rooms_copy = service.format_locations(lessons)
+    rooms_copy = service.format_locations(lessons, settings=settings)
     
     try:
         await callback.message.edit_text(
@@ -266,8 +266,8 @@ async def process_custom_date(
 
     await state.clear()
     lessons, is_predicted = await schedule_repo.get_lessons_with_status(group, chosen_date)
-    settings = user.settings if user else {}
-    rooms_copy = service.format_locations(lessons)
+    settings = user.settings if user and user.settings else None
+    rooms_copy = service.format_locations(lessons, settings=settings)
 
     await message.answer(
         service.format_day(lessons, chosen_date, group, settings, is_predicted=is_predicted),
