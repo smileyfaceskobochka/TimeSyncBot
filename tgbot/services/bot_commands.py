@@ -95,6 +95,15 @@ async def setup_bot_metadata(bot: Bot):
         except Exception as e:
             logging.debug(f"Could not set bot short description: {e}")
 
+        # 7. Подсказка в поле inline-режима (@bot …). set_my_settings появился
+        # в новых Bot API, поэтому старый сервер не должен ломать старт.
+        # callback_query_mode намеренно не задаём: все обработчики читают
+        # callback.message, а режим 'inline'/'auto' заменяет его inline_message_id.
+        try:
+            await bot.set_my_settings(inline_query_placeholder="группа или преподаватель")
+        except Exception as e:
+            logging.debug(f"Could not set inline query placeholder: {e}")
+
         logging.info("✓ Bot contextual commands and descriptions registered")
     except Exception as e:
         logging.warning(f"Failed to configure bot metadata: {e}")

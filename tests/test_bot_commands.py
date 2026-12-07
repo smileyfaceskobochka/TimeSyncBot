@@ -31,6 +31,7 @@ class FakeBot:
         self.command_calls: list[tuple[object, list]] = []
         self.descriptions: list[str] = []
         self.short_descriptions: list[str] = []
+        self.settings_calls: list[dict] = []
 
     async def set_my_commands(self, commands, scope=None):
         self.command_calls.append((scope, list(commands)))
@@ -40,6 +41,9 @@ class FakeBot:
 
     async def set_my_short_description(self, short_description=None, **kwargs):
         self.short_descriptions.append(short_description)
+
+    async def set_my_settings(self, **kwargs):
+        self.settings_calls.append(kwargs)
 
 
 def _setup(monkeypatch, admin_ids=("111", "222")) -> FakeBot:
@@ -117,3 +121,16 @@ def test_descriptions_are_still_set(monkeypatch):
 
     assert len(fake.descriptions) == 1 and fake.descriptions[0]
     assert len(fake.short_descriptions) == 1 and fake.short_descriptions[0]
+
+
+def test_setup_sets_inline_placeholder(monkeypatch):
+    fake = _setup(monkeypatch)
+
+    assert len(fake.settings_calls) == 1, (
+        "setup_bot_metadata must call set_my_settings exactly once"
+    )
+    kwargs = fake.settings_calls[0]
+    assert kwargs.get("inline_query_placeholder") == "группа или преподаватель"
+    assert "callback_query_mode" not in kwargs, (
+        "every handler reads callback.message; inline callback mode would break them"
+    )

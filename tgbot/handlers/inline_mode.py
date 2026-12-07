@@ -8,6 +8,7 @@ from aiogram import Router
 from aiogram.types import (
     InlineQuery,
     InlineQueryResultArticle,
+    InlineQueryResultsButton,
     InputTextMessageContent,
     InlineKeyboardMarkup,
     InlineKeyboardButton
@@ -21,6 +22,31 @@ from tgbot.client.gateway import TeacherGateway
 inline_router = Router()
 
 logger = logging.getLogger(__name__)
+
+# Сколько карточек отдаём за один ответ inline-клиенту; остальное — next_offset.
+INLINE_PAGE_SIZE = 10
+BOT_BUTTON_TEXT = "Открыть бота"
+ARTICLE_BUTTON_TEXT = "📅 Открыть бота"
+
+
+def _bot_url(bot_uname: str) -> str:
+    return f"https://t.me/{bot_uname}"
+
+
+def _open_bot_keyboard(bot_uname: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[
+            InlineKeyboardButton(text=ARTICLE_BUTTON_TEXT, url=_bot_url(bot_uname))
+        ]]
+    )
+
+
+def _page_offset(raw_offset: str) -> int:
+    """Telegram присылает offset строкой; всё непонятное считаем первой страницей."""
+    try:
+        return max(0, int(raw_offset or "0"))
+    except (TypeError, ValueError):
+        return 0
 
 
 @inline_router.inline_query()
@@ -42,6 +68,14 @@ async def handle_inline_query(
     results = []
     today = date.today()
     tomorrow = today + timedelta(days=1)
+    offset = _page_offset(inline_query.offset)
+    page_end = offset + INLINE_PAGE_SIZE
+
+    # 0. Один раз на запрос: имя бота нужно и для подсказки, и для кнопок возврата.
+    bot_user = await inline_query.bot.me()
+    bot_uname = bot_user.username or "vyatsuts_bot"
+    open_bot_markup = _open_bot_keyboard(bot_uname)
+    top_button = InlineQueryResultsButton(text=BOT_BUTTON_TEXT, url=_bot_url(bot_uname))
 
     # 1. Если запрос пустой — показываем персональное расписание пользователя
     if not query:
@@ -58,7 +92,8 @@ async def handle_inline_query(
                     input_message_content=InputTextMessageContent(
                         message_text=text_today,
                         parse_mode="HTML"
-                    )
+                    ),
+                    reply_markup=open_bot_markup
                 )
             )
             # Завтра
@@ -72,7 +107,8 @@ async def handle_inline_query(
                     input_message_content=InputTextMessageContent(
                         message_text=text_tmrw,
                         parse_mode="HTML"
-                    )
+                    ),
+                    reply_markup=open_bot_markup
                 )
             )
             # Вся неделя
@@ -92,12 +128,11 @@ async def handle_inline_query(
                     input_message_content=InputTextMessageContent(
                         message_text=text_week,
                         parse_mode="HTML"
-                    )
+                    ),
+                    reply_markup=open_bot_markup
                 )
             )
 
-        bot_user = await inline_query.bot.me()
-        bot_uname = bot_user.username or "vyatsuts_bot"
         results.append(
             InlineQueryResultArticle(
                 id="help_hint",
@@ -109,19 +144,26 @@ async def handle_inline_query(
                         f"Используйте: <code>@{bot_uname} [группа или преподаватель]</code>"
                     ),
                     parse_mode="HTML"
-                )
+                ),
+                reply_markup=open_bot_markup
             )
         )
-        return await inline_query.answer(results, cache_time=10, is_personal=True)
+        return await inline_query.answer(
+            results,
+            cache_time=10,
+            is_personal=True,
+            button=top_button,
+        )
 
     # 2. Поиск совпадений по группам
     found_groups = await schedule_repo.search_groups(query)
     logger.info(f"Found groups for '{query}': {found_groups}")
+    group_results = []
     for grp in found_groups[:3]:
         # Сегодня
         lessons, is_pred = await schedule_repo.get_lessons_with_status(grp, today)
         text_today = service.format_day(lessons, today, grp, None, is_predicted=is_pred)
-        results.append(
+        group_results.append(
             InlineQueryResultArticle(
                 id=hashlib.md5(f"{grp}_today_{today.isoformat()}".encode()).hexdigest(),
                 title=f"📅 {grp} — Сегодня",
@@ -129,14 +171,15 @@ async def handle_inline_query(
                 input_message_content=InputTextMessageContent(
                     message_text=text_today,
                     parse_mode="HTML"
-                )
+                ),
+                reply_markup=open_bot_markup
             )
         )
 
         # Завтра
         lessons_tmrw, is_pred_tmrw = await schedule_repo.get_lessons_with_status(grp, tomorrow)
         text_tmrw = service.format_day(lessons_tmrw, tomorrow, grp, None, is_predicted=is_pred_tmrw)
-        results.append(
+        group_results.append(
             InlineQueryResultArticle(
                 id=hashlib.md5(f"{grp}_tmrw_{tomorrow.isoformat()}".encode()).hexdigest(),
                 title=f"📅 {grp} — Завтра",
@@ -144,7 +187,8 @@ async def handle_inline_query(
                 input_message_content=InputTextMessageContent(
                     message_text=text_tmrw,
                     parse_mode="HTML"
-                )
+                ),
+                reply_markup=open_bot_markup
             )
         )
 
@@ -157,7 +201,7 @@ async def handle_inline_query(
             d_lessons, is_p = await schedule_repo.get_lessons_with_status(grp, d)
             grp_week_data.append((d, d_lessons, is_p))
         text_week = format_week_schedule_expandable(grp_week_data, grp, monday, sunday)
-        results.append(
+        group_results.append(
             InlineQueryResultArticle(
                 id=hashlib.md5(f"{grp}_week_{monday.isoformat()}".encode()).hexdigest(),
                 title=f"📆 {grp} — Вся неделя",
@@ -165,7 +209,8 @@ async def handle_inline_query(
                 input_message_content=InputTextMessageContent(
                     message_text=text_week,
                     parse_mode="HTML"
-                )
+                ),
+                reply_markup=open_bot_markup
             )
         )
 
@@ -181,9 +226,18 @@ async def handle_inline_query(
 
     logger.info(f"Found teachers for '{query}': {found_teachers}")
 
-    for t_name in found_teachers[:3]:
-        if len(results) >= 8:
-            break
+    # Каждый преподаватель даёт две карточки («Сегодня» и «Завтра»), поэтому
+    # страница начинается с teacher-индекса, покрывающего окно [offset, page_end).
+    group_count = len(group_results)
+    total_articles = group_count + 2 * len(found_teachers)
+    first_teacher = max(0, (offset - group_count) // 2)
+    last_teacher = min(
+        len(found_teachers),
+        max(0, (page_end - group_count) // 2 + 1),
+    )
+
+    for t_index in range(first_teacher, last_teacher):
+        t_name = found_teachers[t_index]
         try:
             dict_lessons = await asyncio.wait_for(teacher.get_lessons(t_name, today), timeout=2.5)
         except Exception:
@@ -206,35 +260,49 @@ async def handle_inline_query(
 
         dept_name = await teacher.get_department(t_name)
 
+        today_position = group_count + 2 * t_index
         text_today = _clip(_format_teacher_day(t_name, dict_lessons, today, dept_name=dept_name))
-        results.append(
-            InlineQueryResultArticle(
-                id=hashlib.md5(f"teach_{t_name}_today_{today.isoformat()}".encode()).hexdigest(),
-                title=f"👨‍🏫 {t_name} — Сегодня",
-                description=f"Расписание преподавателя {t_name} на сегодня",
-                input_message_content=InputTextMessageContent(
-                    message_text=text_today,
-                    parse_mode="HTML"
+        if offset <= today_position < page_end:
+            results.append(
+                InlineQueryResultArticle(
+                    id=hashlib.md5(f"teach_{t_name}_today_{today.isoformat()}".encode()).hexdigest(),
+                    title=f"👨‍🏫 {t_name} — Сегодня",
+                    description=f"Расписание преподавателя {t_name} на сегодня",
+                    input_message_content=InputTextMessageContent(
+                        message_text=text_today,
+                        parse_mode="HTML"
+                    ),
+                    reply_markup=open_bot_markup
                 )
             )
-        )
         text_tmrw = _clip(_format_teacher_day(t_name, dict_lessons, tomorrow, dept_name=dept_name))
-        results.append(
-            InlineQueryResultArticle(
-                id=hashlib.md5(f"teach_{t_name}_tmrw_{tomorrow.isoformat()}".encode()).hexdigest(),
-                title=f"👨‍🏫 {t_name} — Завтра",
-                description=f"Расписание преподавателя {t_name} на завтра",
-                input_message_content=InputTextMessageContent(
-                    message_text=text_tmrw,
-                    parse_mode="HTML"
+        if offset <= today_position + 1 < page_end:
+            results.append(
+                InlineQueryResultArticle(
+                    id=hashlib.md5(f"teach_{t_name}_tmrw_{tomorrow.isoformat()}".encode()).hexdigest(),
+                    title=f"👨‍🏫 {t_name} — Завтра",
+                    description=f"Расписание преподавателя {t_name} на завтра",
+                    input_message_content=InputTextMessageContent(
+                        message_text=text_tmrw,
+                        parse_mode="HTML"
+                    ),
+                    reply_markup=open_bot_markup
                 )
             )
-        )
+
+    # Групповые карточки всегда идут первыми в общем списке.
+    results = [
+        article
+        for index, article in enumerate(group_results)
+        if offset <= index < page_end
+    ] + results
+
+    next_offset = str(page_end) if total_articles > page_end else ""
 
     # 4. Никогда не отвечаем пустотой: иначе клиент показывает «нет результатов»
     # и кажется, что инлайн «не работает» (кейс @vyatsuts_bot Долженкова).
-    if not results:
-        results.append(
+    if total_articles == 0:
+        results = [
             InlineQueryResultArticle(
                 id=hashlib.md5(f"nores_{query}_{today.isoformat()}".encode()).hexdigest(),
                 title="😕 Ничего не найдено",
@@ -246,21 +314,36 @@ async def handle_inline_query(
                         "или фамилию преподавателя точнее, либо откройте бота и используйте /teacher."
                     ),
                     parse_mode="HTML"
-                )
+                ),
+                reply_markup=open_bot_markup
             )
-        )
+        ]
         logger.info(f"Returning fallback inline result for query: '{query}'")
-        return await inline_query.answer(results, cache_time=5, is_personal=True)
+        return await inline_query.answer(
+            results,
+            cache_time=5,
+            is_personal=True,
+            button=top_button,
+        )
 
-    logger.info(f"Returning {len(results)} inline results for query: '{query}'")
+    logger.info(
+        f"Returning {len(results)} inline results for query: '{query}' "
+        f"(offset {offset}, next '{next_offset}')"
+    )
     try:
-        await inline_query.answer(results[:10], cache_time=30, is_personal=False)
+        await inline_query.answer(
+            results,
+            cache_time=30,
+            is_personal=False,
+            next_offset=next_offset,
+            button=top_button,
+        )
     except Exception as e:
         # Чаще всего — слишком длинный текст статьи. Урезаем и пробуем ещё раз,
         # чтобы инлайн в любом случае что-то показал.
         logger.error(f"Inline answer failed, retrying truncated: {e}", exc_info=True)
         truncated = []
-        for r in results[:10]:
+        for r in results:
             content = r.input_message_content
             if isinstance(content, InputTextMessageContent):
                 truncated.append(
@@ -271,12 +354,19 @@ async def handle_inline_query(
                         input_message_content=InputTextMessageContent(
                             message_text=_clip(content.message_text),
                             parse_mode="HTML"
-                        )
+                        ),
+                        reply_markup=r.reply_markup
                     )
                 )
             else:
                 truncated.append(r)
-        await inline_query.answer(truncated, cache_time=10, is_personal=True)
+        await inline_query.answer(
+            truncated,
+            cache_time=10,
+            is_personal=True,
+            next_offset=next_offset,
+            button=top_button,
+        )
 
 
 def _clip(text: str, limit: int = 4000) -> str:
