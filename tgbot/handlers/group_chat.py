@@ -165,7 +165,12 @@ async def _finalize_bind_group(
     has_lessons = await schedule_repo.has_lessons_for_group(chosen_group)
     if not has_lessons:
         await schedule_repo.set_group_tracked(chosen_group, is_tracked=True)
-        await message.answer(f"⏳ Расписание для <b>{chosen_group}</b> загружается с сайта ВятГУ...")
+        try:
+            await message.answer(f"⏳ Расписание для <b>{chosen_group}</b> загружается с сайта ВятГУ...")
+        except Exception as e:
+            # A failed progress notice (migrated chat, deleted topic, transient
+            # Telegram error) must not leave the chat unbound.
+            logging.error(f"Error sending schedule progress notice for group chat: {e}")
         try:
             await parser_scheduler.run_groups([chosen_group])
         except Exception as e:

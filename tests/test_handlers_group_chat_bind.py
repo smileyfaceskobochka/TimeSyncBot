@@ -33,7 +33,7 @@ class FakeBot:
 
 
 class FakeMessage:
-    def __init__(self, text: str = f"/setgroup {GROUP}"):
+    def __init__(self, text: str = f"/setgroup {GROUP}", fail_answer_on: str | None = None):
         self.text = text
         self.chat = SimpleNamespace(id=CHAT_ID, title="Чат группы", type="supergroup")
         self.from_user = SimpleNamespace(id=42)
@@ -42,12 +42,17 @@ class FakeMessage:
         self.replies = []
         self.answers = []
         self.deleted = 0
+        # Mimic a delivery failure for one kind of message (migrated chat,
+        # deleted topic, transient Telegram error, ...).
+        self.fail_answer_on = fail_answer_on
 
     async def reply(self, text, **kwargs):
         self.replies.append(text)
         return SimpleNamespace(message_id=1)
 
     async def answer(self, text, **kwargs):
+        if self.fail_answer_on and self.fail_answer_on in text:
+            raise RuntimeError("Telegram server error: message not delivered")
         self.answers.append(text)
         return SimpleNamespace(message_id=1)
 
@@ -133,6 +138,8 @@ def test_setgroup_without_cached_lessons_still_binds():
     # The schedule is fetched through the server gateway, exactly once.
     assert schedule_repo.tracked == [(GROUP, True)]
     assert parser_scheduler.run_groups_calls == [[GROUP]]
+    # One progress line plus the confirmation.
+    assert len(message.answers) == 2
 
 
 def test_bind_exact_without_cached_lessons_still_binds():
@@ -169,3 +176,53 @@ def test_bind_exact_without_cached_lessons_still_binds():
     assert group_chat_repo.stored.group_name == GROUP
     assert parser_scheduler.run_groups_calls == [[GROUP]]
     assert message.deleted == 1
+    # Progress line plus the confirmation, from the callback path.
+    assert len(message.answers) == 2
+
+
+def test_setgroup_with_cached_lessons_sends_only_confirmation():
+    message = FakeMessage()
+    schedule_repo = FakeScheduleRepo(has_lessons=True)
+    group_chat_repo = FakeGroupChatRepo()
+    parser_scheduler = FakeParserScheduler()
+
+    asyncio.run(
+        cmd_set_group(
+            message,
+            FakeBot(),
+            schedule_repo,
+            group_chat_repo,
+            parser_scheduler,
+        )
+    )
+
+    assert group_chat_repo.upserts == 1
+    assert group_chat_repo.stored.group_name == GROUP
+    # Nothing to fetch, so no progress line — just the confirmation.
+    assert len(message.answers) == 1
+    assert parser_scheduler.run_groups_calls == []
+    assert schedule_repo.tracked == []
+
+
+def test_bind_survives_progress_send_failure():
+    """A failed progress notice must not abort the binding itself."""
+    message = FakeMessage(fail_answer_on="⏳")
+    schedule_repo = FakeScheduleRepo(has_lessons=False)
+    group_chat_repo = FakeGroupChatRepo()
+    parser_scheduler = FakeParserScheduler()
+
+    asyncio.run(
+        cmd_set_group(
+            message,
+            FakeBot(),
+            schedule_repo,
+            group_chat_repo,
+            parser_scheduler,
+        )
+    )
+
+    # The progress line never arrived, but the chat is still bound.
+    assert not any("⏳" in text for text in message.answers)
+    assert group_chat_repo.upserts == 1
+    assert group_chat_repo.stored.group_name == GROUP
+    assert parser_scheduler.run_groups_calls == [[GROUP]]
