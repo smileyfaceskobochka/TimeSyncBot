@@ -201,6 +201,15 @@ pip install -r requirements-dev.txt && pytest -q
 
 ---
 
+## Documentation
+
+- [API](docs/API.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Deployment](docs/DEPLOY.md)
+- [Testing](docs/TESTING.md)
+
+---
+
 ## Architecture
 
 The project is split into a **server** (core) and a **bot client**. A detailed description of the processes, database tables, the request path and scheduler jobs is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

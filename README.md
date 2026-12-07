@@ -201,6 +201,15 @@ pip install -r requirements-dev.txt && pytest -q
 
 ---
 
+## Документация
+
+- [API](docs/API.md)
+- [Архитектура](docs/ARCHITECTURE.md)
+- [Развёртывание](docs/DEPLOY.md)
+- [Тестирование](docs/TESTING.md)
+
+---
+
 ## Архитектура
 
 Проект разделён на **сервер** (ядро) и **клиент бота**. Подробное описание процессов, таблиц БД, пути запроса и задач планировщика — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
