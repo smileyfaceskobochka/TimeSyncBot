@@ -28,9 +28,16 @@ healthcheck; the bot serves no HTTP.
 | `server/` | `main.py`, `scheduler.py`, `api/` (FastAPI app, routers, schemas, middleware, dependencies), `database/repositories.py`, `services/parser/` | The only place that opens SQLite or downloads from VyatSU |
 | `tgbot/` | `client/gateway.py` (HTTP repositories), `notification_scheduler.py`, `handlers/`, `keyboards/`, `states/`, `services/` | Telegram-facing only. `tgbot/database/*` and `tgbot/config.py` are compatibility shims that re-export `core` and the gateway |
 
-The server entrypoint imports no aiogram module, and the bot entrypoint imports
-no repository implementation: the split is enforced by the import graph, not
-just by convention.
+The server process has no aiogram handlers, never creates a `Bot` and never
+polls Telegram, but aiogram is still imported in two modules it loads:
+`core/services.py` imports `Bot` and `BaseMiddleware` (unused there) alongside
+the shared formatting helpers, and `server/services/parser/progress.py` defines
+a Telegram progress reporter that the pipeline imports but does not
+instantiate, using its console adapter instead. The bot entrypoint imports no
+repository implementation. The split is a deployment convention, not a
+machine-enforced one: `docker-compose.yml` sets `APP_ROLE=server` or
+`APP_ROLE=bot` with a separate command per container, and the code keeps the
+responsibilities apart, but no test or import guard asserts it.
 
 ## Data layer
 
@@ -168,8 +175,8 @@ logs a warning and never blocks polling.
 
 - Graceful shutdown: both roles handle `SIGTERM`/`SIGINT`, stop their
   schedulers, close HTTP clients and the bot session.
-- Health: `GET /api/health` probes the databases and is used by the compose
-  healthcheck; `/health` is a legacy alias.
+- Health: `GET /api/health` probes the primary database and the teacher mapping
+  state, and is used by the compose healthcheck; `/health` is a legacy alias.
 - Storage: `data/` and `logs/` live in Docker volumes, so restarts and
   rebuilds keep users, schedules and logs.
 - Time: every schedule, digest and cron trigger goes through `zoneinfo`; there

@@ -11,6 +11,8 @@ uses placeholders; substitute the real values from the operator's environment.
 | `<deploy-dir>` | Directory on the VPS that holds `docker-compose.yml` and `.env` |
 | `<backup-dir>` | Directory on the VPS (or a mounted disk) that holds backups |
 | `<public-host>` | Public DNS name served by the reverse proxy |
+| `<network>` | Docker bridge network that the Caddy container is attached to |
+| `<caddy-container>` | Name of the running Caddy container |
 
 Never commit real hosts, users, absolute server paths, `.env` values or backup
 paths to the repository. The values live only in the operator's environment.
@@ -68,20 +70,30 @@ line and create the tag after the first successful start.
 Poll the server until it answers, then confirm both containers:
 
 ```bash
+healthy=0
 for i in $(seq 1 30); do
   if curl -fsS "http://localhost:8000/api/health" >/dev/null; then
+    healthy=1
     echo "server healthy"
     break
   fi
   sleep 2
 done
 
+if [ "$healthy" -ne 1 ]; then
+  echo "server did not become healthy after 60 seconds" >&2
+  docker compose ps >&2
+  docker compose logs --tail=50 timesync-server >&2
+  exit 1
+fi
+
 docker compose ps
 ```
 
-Use the real `API_PORT` when it is not `8000`. `docker compose ps` should show
-`timesync-server` as `healthy` and `timesync-bot` as `running`. The bot starts
-only after the server passes its healthcheck.
+Use the real `API_PORT` when it is not `8000`. The loop fails the deployment
+instead of continuing when the server never answers. `docker compose ps` should
+show `timesync-server` as `healthy` and `timesync-bot` as `running`. The bot
+starts only after the server passes its healthcheck.
 
 ## Restart and rollback
 
