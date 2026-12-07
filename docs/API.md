@@ -72,7 +72,8 @@ The database stores subgroup markers as zero-padded strings (`"01"`, `"02"`,
 `LessonDTO.subgroup` is an optional integer:
 
 - `"01"` -> `1`, `"02"` -> `2`, `"03"` -> `3` (leading zeros are dropped);
-- an empty value or a value without leading digits -> `null`;
+- a value that is not purely numeric, such as `"1 п/г"`, or an empty value
+  -> `null` (the endpoint never fails because of an unexpected marker);
 - a lesson that is not split into subgroups -> `null`.
 
 Clients should treat `null` and `1` differently: `null` means the whole group

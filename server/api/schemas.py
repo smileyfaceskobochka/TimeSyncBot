@@ -2,8 +2,9 @@
 Pydantic DTO schemas for TimeSyncBot REST API v1.
 Unix Philosophy: Clean, minimal, composable data transfer objects.
 """
+import re
 from typing import Any, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ================= System Schemas =================
@@ -30,6 +31,15 @@ class LessonDTO(BaseModel):
     building: Optional[str] = Field(None, description="University building number")
     room: Optional[str] = Field(None, description="Classroom number")
     subgroup: Optional[int] = Field(None, description="Subgroup index (e.g. 1 or 2)")
+
+    @field_validator("subgroup", mode="before")
+    @classmethod
+    def _normalise_subgroup(cls, value):
+        """Turn DB markers such as "01" into 1; non-numeric markers become None."""
+        if value is None or isinstance(value, int):
+            return value
+        digits = re.fullmatch(r"\s*(\d+)\s*", str(value))
+        return int(digits.group(1)) if digits else None
 
 
 class DayScheduleDTO(BaseModel):
