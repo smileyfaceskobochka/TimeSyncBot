@@ -4,7 +4,7 @@ aiofiles==25.1.0
     # via
     #   timesyncbot (pyproject.toml)
     #   aiogram
-aiogram==3.31.0
+aiogram==3.34.0
     # via timesyncbot (pyproject.toml)
 aiohappyeyeballs==2.7.1
     # via aiohttp
