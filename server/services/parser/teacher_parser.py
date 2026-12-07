@@ -22,6 +22,21 @@ TEACHER_URL = config.TEACHER_URL
 BASE_URL = config.VYATSU_BASE_URL
 HEADERS = config.HTTP_HEADERS
 
+_OLD_VYATSU_BASE = "https://old.vyatsu.ru"
+_VYATSU_HOST_RE = re.compile(r'^https?://(?:www\.)?vyatsu\.ru(?=[/?#]|$)', re.IGNORECASE)
+
+
+def normalize_report_url(url: Optional[str]) -> Optional[str]:
+    """Rewrites a teacher-report URL onto the working ``old.vyatsu.ru`` host.
+
+    The catalog page emits absolute ``https://www.vyatsu.ru/reports/...``
+    links, and ``www`` answers 404 for them, while ``old`` serves the same
+    paths.  Only the host is replaced: the path, query and fragment survive.
+    """
+    if not url:
+        return url
+    return _VYATSU_HOST_RE.sub(_OLD_VYATSU_BASE, url.strip(), count=1)
+
 
 def parse_period_dates(period_str: str) -> Tuple[Optional[date], Optional[date]]:
     """Parses 'c DD MM YYYY по DD MM YYYY' to (start_date, end_date)."""
@@ -104,8 +119,10 @@ async def get_teacher_navigation_data() -> List[Dict]:
                     h_entry = html_map.get(base)
                     x_entry = xml_map.get(base)
                     p_text = (h_entry[0] if h_entry else None) or (x_entry[0] if x_entry else "") or "Период"
-                    h_url = h_entry[1] if h_entry else None
-                    x_url = x_entry[1] if x_entry else urljoin(BASE_URL, base + '.xls')
+                    h_url = normalize_report_url(h_entry[1]) if h_entry else None
+                    x_url = normalize_report_url(
+                        x_entry[1] if x_entry else urljoin(BASE_URL, base + '.xls')
+                    )
                     primary_url = h_url or x_url
 
                     start_d, end_d = parse_period_dates(p_text)
@@ -742,8 +759,10 @@ class TeacherMappingManager:
                                 period=rep.get("period", ""),
                                 start_date=rep.get("start_date"),
                                 end_date=rep.get("end_date"),
-                                html_url=rep.get("html_url") or rep.get("xml_url") or "",
-                                xml_url=rep.get("xml_url"),
+                                html_url=normalize_report_url(
+                                    rep.get("html_url") or rep.get("xml_url") or ""
+                                ) or "",
+                                xml_url=normalize_report_url(rep.get("xml_url")),
                                 last_updated=today_iso
                             ))
                 t_reports.sort(key=lambda x: x.get("start_date") or "")
@@ -932,7 +951,14 @@ class TeacherMappingManager:
             ) as session:
 
                 async def fetch_report(rep: Dict) -> Tuple[str, List[Lesson]]:
-                    urls_to_try = [u for u in (rep.get("html_url"), rep.get("xml_url")) if u]
+                    # Stored rows still carry the www host; normalise here so they work
+                    # without a database migration.
+                    urls_to_try = [
+                        u for u in (
+                            normalize_report_url(rep.get("html_url")),
+                            normalize_report_url(rep.get("xml_url")),
+                        ) if u
+                    ]
                     dept_name = rep.get("department") or default_dept
                     lessons = None
 
