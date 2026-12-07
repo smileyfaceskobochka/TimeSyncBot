@@ -94,10 +94,10 @@ async def admin_sync_groups(callback: CallbackQuery, parser_scheduler: ParserSch
 
 @admin_router.callback_query(F.data == "admin_sync_occupancy")
 async def admin_sync_occupancy(callback: CallbackQuery, parser_scheduler: ParserSchedulerService):
-    await callback.message.edit_text("⏳ Запускаю обновление занятости аудиторий на сервере...", reply_markup=get_admin_menu_kb())
+    await _edit_panel(callback, "⏳ Запускаю обновление занятости аудиторий на сервере...", get_admin_menu_kb())
     try:
         ok = await parser_scheduler.sync_occupancy()
-        await callback.message.edit_text("✅ Занятость аудиторий успешно обновлена!", reply_markup=get_admin_menu_kb())
+        await _edit_panel(callback, "✅ Занятость аудиторий успешно обновлена!", get_admin_menu_kb())
     except Exception as e:
-        await callback.message.edit_text(f"❌ Ошибка при обновлении занятости: {e}", reply_markup=get_admin_menu_kb())
+        await _edit_panel(callback, f"❌ Ошибка при обновлении занятости: {e}", get_admin_menu_kb())
     await callback.answer()

@@ -12,7 +12,11 @@ visible as an assertion failure rather than a swallowed exception.
 import asyncio
 from datetime import datetime
 
-from tgbot.handlers.admin import admin_toggle_btn, callback_admin_panel
+from tgbot.handlers.admin import (
+    admin_sync_occupancy,
+    admin_toggle_btn,
+    callback_admin_panel,
+)
 from tgbot.handlers.admin_parser_commands import callback_parser_status_refresh
 from tgbot.keyboards.callback_data import AdminCallback
 from tests.fakes import FakeCallbackQuery, FakeMessage
@@ -26,6 +30,9 @@ class FakeScheduler:
             "last_status": "success",
             "stats": {"total_runs": 7, "successful_runs": 6, "failed_runs": 1},
         }
+
+    async def sync_occupancy(self) -> bool:
+        return True
 
 
 class FakeUserRepo:
@@ -95,3 +102,32 @@ def test_ephemeral_toggle_uses_ephemeral_reply_markup():
         "ephemeral panel used plain edit_reply_markup"
     )
     assert repo.settings["favorites"] == "0"
+
+
+def test_ephemeral_occupancy_sync_uses_ephemeral_edit():
+    message = FakeMessage(ephemeral_message_id=13, chat_type="supergroup")
+    callback = FakeCallbackQuery(message)
+
+    asyncio.run(admin_sync_occupancy(callback, FakeScheduler()))
+
+    edits = message.calls_to("edit_ephemeral_text")
+    assert len(edits) == 2, "occupancy progress and result were not both edited"
+    assert "успешно обновлена" in edits[-1]["text"]
+    assert not message.calls_to("edit_text"), (
+        "ephemeral occupancy sync used edit_text"
+    )
+    assert callback.answers == [{"text": None, "show_alert": False}]
+
+
+def test_private_occupancy_sync_uses_plain_edit():
+    message = FakeMessage(ephemeral_message_id=None)
+    callback = FakeCallbackQuery(message)
+
+    asyncio.run(admin_sync_occupancy(callback, FakeScheduler()))
+
+    edits = message.calls_to("edit_text")
+    assert len(edits) == 2, "occupancy progress and result were not both edited"
+    assert "успешно обновлена" in edits[-1]["text"]
+    assert not message.calls_to("edit_ephemeral_text"), (
+        "private occupancy sync used an ephemeral edit"
+    )

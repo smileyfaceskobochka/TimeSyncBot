@@ -12,7 +12,7 @@ class FakeMessage:
 
     ``ephemeral_message_id`` mirrors aiogram 3.34: an ephemeral message has a
     real ``ephemeral_message_id`` (and ``message_id == 0``), a normal message
-    has ``ephemeral_message_id is None``.
+    has ``ephemeral_message_id is None`` and a non-zero ``message_id``.
     """
 
     def __init__(
@@ -20,6 +20,7 @@ class FakeMessage:
         ephemeral_message_id=None,
         chat_type="private",
         *,
+        message_id: int | None = None,
         text=None,
         caption=None,
         photo=None,
@@ -31,6 +32,11 @@ class FakeMessage:
         username=None,
     ):
         self.ephemeral_message_id = ephemeral_message_id
+        # Ephemeral messages report message_id == 0; normal messages carry a
+        # real id.  An explicit message_id always wins.
+        if message_id is None:
+            message_id = 0 if ephemeral_message_id else 1
+        self.message_id = message_id
         self.chat = SimpleNamespace(id=-100, type=chat_type)
         self.from_user = SimpleNamespace(
             id=user_id, full_name=full_name, username=username
