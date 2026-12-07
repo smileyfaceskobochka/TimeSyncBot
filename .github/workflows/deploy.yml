@@ -1,13 +1,10 @@
 name: Deploy
 
-# Manual only until the first dry run is verified on the VPS. After that,
-# enable the push trigger below so every green master commit deploys:
-#
-# on:
-#   push:
-#     branches: [master]
-#   workflow_dispatch:
+# Every green master commit deploys to production. The first run was done
+# manually (workflow_dispatch) and verified on the VPS.
 on:
+  push:
+    branches: [master]
   workflow_dispatch:
 
 permissions:

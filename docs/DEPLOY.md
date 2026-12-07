@@ -41,12 +41,11 @@ Deploy prerequisites, configured once by the operator and never committed:
 - Optional repository or environment variable `DEPLOY_DIR`; it defaults to
   `~/TimeSyncBot` on the VPS.
 
-The first deploy is manual. Run `deploy.yml` with `workflow_dispatch` from
-`master`, confirm on the VPS that `docker ps` shows both containers healthy and
-that the running image is the new one, then enable the commented-out
-`push: branches: [master]` trigger in the workflow. Until then nothing deploys
-automatically. The job also refuses to run for any ref other than
-`refs/heads/master`, so a dispatch from a branch never reaches production.
+The first deploy was manual: `workflow_dispatch` from `master`, verified on the
+VPS. The `push: branches: [master]` trigger is now enabled, so every green
+`master` commit deploys; `workflow_dispatch` still works for a re-run. The job
+refuses to run for any ref other than `refs/heads/master`, so a dispatch from a
+branch never reaches production.
 
 The deploy job runs the test suite itself before touching the VPS, tags the
 current image as `timesync:previous`, rebuilds with Docker Compose and fails the
