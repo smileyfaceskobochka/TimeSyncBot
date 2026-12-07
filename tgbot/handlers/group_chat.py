@@ -15,7 +15,12 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from tgbot.config import config
 from tgbot.database.models import GroupChat
-from tgbot.database.repositories import GroupChatRepository, ScheduleRepository, AnalyticsRepository
+from tgbot.database.repositories import (
+    GroupChatRepository,
+    ScheduleRepository,
+    AnalyticsRepository,
+    ParserSchedulerService,
+)
 from tgbot.keyboards.callback_data import GroupChatCb, GroupSelectCb
 from tgbot.keyboards.inline import get_group_chat_settings_kb
 from tgbot.services.services import ScheduleService, format_week_schedule_expandable
@@ -96,7 +101,8 @@ async def cmd_set_group(
     message: Message, 
     bot: Bot, 
     schedule_repo: ScheduleRepository, 
-    group_chat_repo: GroupChatRepository
+    group_chat_repo: GroupChatRepository,
+    parser_scheduler: ParserSchedulerService
 ):
     # Проверка прав администратора
     sender_chat_id = message.sender_chat.id if message.sender_chat else None
@@ -145,27 +151,23 @@ async def cmd_set_group(
             reply_markup=builder.as_markup()
         )
 
-    await _finalize_bind_group(message, chosen_group, group_chat_repo, schedule_repo)
+    await _finalize_bind_group(message, chosen_group, group_chat_repo, schedule_repo, parser_scheduler)
 
 
 async def _finalize_bind_group(
     message: Message, 
     chosen_group: str, 
     group_chat_repo: GroupChatRepository, 
-    schedule_repo: ScheduleRepository
+    schedule_repo: ScheduleRepository,
+    parser_scheduler: ParserSchedulerService
 ):
-    # Проверяем наличие занятий в БД, при необходимости загружаем
+    # Проверяем наличие занятий в БД, при необходимости загружаем на сервере
     has_lessons = await schedule_repo.has_lessons_for_group(chosen_group)
     if not has_lessons:
         await schedule_repo.set_group_tracked(chosen_group, is_tracked=True)
-        from tgbot.services.parser.progress import ProgressReporter
-        progress = ProgressReporter(message)
-        await progress.report(f"⏳ Расписание для <b>{chosen_group}</b> загружается с сайта ВятГУ...", 0.1)
+        await message.answer(f"⏳ Расписание для <b>{chosen_group}</b> загружается с сайта ВятГУ...")
         try:
-            from tgbot.services.parser.runner import run_pipeline
-            from tgbot.database.repositories import DatabaseManager
-            db_manager = DatabaseManager(config.DB_NAME)
-            await run_pipeline(db_manager=db_manager, group_keywords=[chosen_group], progress=progress)
+            await parser_scheduler.run_groups([chosen_group])
         except Exception as e:
             logging.error(f"Error fetching schedule on-demand for group chat: {e}")
 
@@ -427,7 +429,8 @@ async def handle_group_chat_callbacks(
     callback_data: GroupChatCb,
     bot: Bot,
     group_chat_repo: GroupChatRepository,
-    schedule_repo: ScheduleRepository
+    schedule_repo: ScheduleRepository,
+    parser_scheduler: ParserSchedulerService
 ):
     sender_chat_id = callback.message.sender_chat.id if callback.message.sender_chat else None
     if not await _is_admin(bot, callback.message.chat.id, callback.from_user.id, sender_chat_id):
@@ -446,7 +449,7 @@ async def handle_group_chat_callbacks(
     if action == "bind_exact":
         chosen_group = callback_data.value
         await callback.message.delete()
-        await _finalize_bind_group(callback.message, chosen_group, group_chat_repo, schedule_repo)
+        await _finalize_bind_group(callback.message, chosen_group, group_chat_repo, schedule_repo, parser_scheduler)
         return
 
     chat = await group_chat_repo.get_chat(chat_id)
