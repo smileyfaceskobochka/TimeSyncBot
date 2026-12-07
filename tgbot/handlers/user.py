@@ -9,6 +9,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from typing import Union
 from tgbot.config import config
+from core.version import __version__
 from tgbot.database.models import User
 from tgbot.database.repositories import (
     UserRepository,
@@ -157,6 +158,26 @@ async def cmd_start(
 @user_router.message(Command("help"))
 async def cmd_help(message: Message):
     await message.answer(HELP_TEXT)
+
+
+# ================= ОБРАБОТЧИК КОМАНДЫ /version =================
+@user_router.message(Command("version"))
+async def cmd_version(message: Message, schedule_repo: ScheduleRepository):
+    """Public: report the bot build and the API build it talks to."""
+    api_version = "недоступна"
+    try:
+        health = await schedule_repo.get_health()
+        if isinstance(health, dict) and health.get("version"):
+            api_version = str(health["version"])
+    except Exception as e:
+        # The server can be down or restarting; /version must still answer.
+        logging.debug(f"Could not fetch API version: {e}")
+
+    await message.answer(
+        f"Версия бота: <b>{__version__}</b>\n"
+        f"Версия API: <b>{api_version}</b>"
+    )
+
 
 @user_router.callback_query(F.data == "cmd_help")
 async def callback_cmd_help(callback: CallbackQuery, user_repo: UserRepository):

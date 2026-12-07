@@ -87,6 +87,12 @@ class UserRepository(ServerGateway):
             return []
         return [User.model_validate(u) for u in users]
 
+    async def get_all_users(self) -> List[User]:
+        users = await self._request("GET", "/internal/users")
+        if not users:
+            return []
+        return [User.model_validate(u) for u in users]
+
     async def get_settings(self) -> dict:
         return await self._request("GET", "/internal/bot-settings") or {}
 
@@ -133,6 +139,10 @@ class TeacherGateway(ServerGateway):
 
 
 class ScheduleRepository(ServerGateway):
+    async def get_health(self) -> dict:
+        """Public health payload; /version only needs its ``version`` field."""
+        return await self._request("GET", "/health") or {}
+
     async def get_lessons_for_groups(self, group_names: List[str], target_date: date) -> List[Lesson]:
         if not group_names:
             return []

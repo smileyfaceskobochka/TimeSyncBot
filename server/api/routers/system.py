@@ -10,6 +10,7 @@ from server.api.dependencies import get_schedule_repo
 from server.api.schemas import HealthResponse
 from server.database.repositories import ScheduleRepository
 from server.services.parser.teacher_parser import teacher_mapping_manager
+from core.version import __version__
 
 router = APIRouter(tags=["System"])
 
@@ -34,6 +35,7 @@ async def get_health(repo: ScheduleRepository = Depends(get_schedule_repo)) -> H
 
     return HealthResponse(
         status="ok" if db_ok else "degraded",
+        version=__version__,
         timestamp=datetime.now().isoformat(),
         database_connected=db_ok,
         tracked_groups_count=groups_count,

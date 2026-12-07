@@ -1,8 +1,11 @@
 import asyncio
 import logging
 import signal
+from pathlib import Path
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from core.release_notes import parse_short_release_notes
+from core.version import __version__
 from tgbot.client.gateway import (
     UserRepository,
     ScheduleRepository,
@@ -45,11 +48,48 @@ polling_started = False
 # garbage collected before it runs.
 _shutdown_tasks: set[asyncio.Task] = set()
 
+# Same reasoning for the fire-and-forget release-notes broadcast: hold a strong
+# reference until it finishes so it cannot be collected mid-send.
+_background_tasks: set[asyncio.Task] = set()
+
 
 def _schedule_shutdown(coro) -> None:
     task = asyncio.create_task(coro)
     _shutdown_tasks.add(task)
     task.add_done_callback(_shutdown_tasks.discard)
+
+
+def _schedule_background(coro) -> None:
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+def _load_release_notes_section() -> str:
+    """Read the short changelog; a missing file must not break startup."""
+    path = Path(__file__).resolve().with_name("CHANGELOG_SHORT.md")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        logging.warning(f"Could not read {path.name}: {e}")
+        return ""
+    return parse_short_release_notes(text, __version__)
+
+
+async def _announce_release_notes(bot: Bot, user_repo: UserRepository) -> None:
+    """Send the release DM once per version. Never fatal for the bot."""
+    from tgbot.services.release_notes import broadcast_release_notes
+
+    try:
+        section = _load_release_notes_section()
+        if not section:
+            logging.warning(
+                f"No short release notes for version {__version__}; skipping broadcast."
+            )
+            return
+        await broadcast_release_notes(bot, user_repo, __version__, section)
+    except Exception as e:
+        logging.error(f"Release-notes broadcast failed: {e}", exc_info=True)
 
 
 def signal_handler(sig, frame):
@@ -128,6 +168,10 @@ async def main():
     # Setup contextual command menus and bot descriptions
     from tgbot.services.bot_commands import setup_bot_metadata
     await setup_bot_metadata(bot)
+
+    # Announce the release in the background: polling must not wait for it and
+    # a failed broadcast must not stop the bot from starting.
+    _schedule_background(_announce_release_notes(bot, user_repo))
 
     try:
         # Set before the check: a signal is processed between bytecodes, so

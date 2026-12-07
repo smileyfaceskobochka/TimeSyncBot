@@ -1,6 +1,6 @@
 [project]
 name = "timesyncbot"
-version = "1.0.0"
+version = "1.1.0"
 description = "Telegram bot for VyatSU student schedule management, free rooms lookup, and group meeting finder"
 readme = "README.md"
 requires-python = ">=3.11"

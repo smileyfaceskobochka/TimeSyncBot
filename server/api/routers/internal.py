@@ -26,6 +26,14 @@ router = APIRouter(
 
 
 # ================= USERS =================
+@router.get("/users")
+async def get_all_users_internal(db=Depends(get_db)):
+    """Every user who ever started the bot (release-note broadcast)."""
+    repo: UserRepository = UserRepository(db)
+    users = await repo.get_all_users()
+    return [u.model_dump(mode="json") for u in users]
+
+
 @router.get("/users/with-group")
 async def get_all_users_with_group_internal(db=Depends(get_db)):
     repo: UserRepository = UserRepository(db)

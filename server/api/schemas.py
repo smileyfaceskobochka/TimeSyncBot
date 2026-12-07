@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 class HealthResponse(BaseModel):
     status: str = Field(default="ok", description="Overall service status (ok | degraded)")
+    version: str = Field(default="", description="Service version reported by core.version")
     timestamp: str = Field(..., description="Current ISO timestamp")
     database_connected: bool = Field(..., description="SQLite database connectivity check")
     tracked_groups_count: int = Field(..., description="Number of tracked student groups in DB")
