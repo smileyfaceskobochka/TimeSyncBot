@@ -12,6 +12,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from datetime import datetime
 from tgbot.filters import AdminFilter
 from tgbot.database.repositories import ParserSchedulerService
+from tgbot.handlers.admin import _edit_panel
 
 admin_parser_router = Router()
 admin_parser_router.message.filter(AdminFilter())
@@ -107,7 +108,7 @@ async def callback_parser_status_refresh(callback: CallbackQuery, parser_schedul
     builder.button(text="▶️ Запустить сейчас", callback_data="parser_run_now")
     builder.adjust(2)
 
-    await callback.message.edit_text(text, reply_markup=builder.as_markup())
+    await _edit_panel(callback, text, builder.as_markup())
     await callback.answer("✅ Обновлено")
 
 
