@@ -38,11 +38,10 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt -r requirements-dev.txt
 
-      # No data/ directory in CI: the test falls back to a fixture report URL
-      # when data/piculi.db is absent, so this must not depend on the database.
+      # No data/ directory in CI: the test discovers a current report link on
+      # the live teacher catalog and only falls back to a fixture URL, so this
+      # must not depend on data/piculi.db.
       - name: Check the live sources
         env:
           VYATSU_NETWORK: "1"
-          DATA_DIR: ${{ runner.temp }}/timesync-data
-          DB_DIR: ${{ runner.temp }}/timesync-data
         run: python -m pytest tests/test_vyatsu_reachability.py -q
