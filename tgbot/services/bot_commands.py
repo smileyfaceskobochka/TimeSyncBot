@@ -2,6 +2,7 @@ import logging
 from aiogram import Bot
 from aiogram.types import (
     BotCommand,
+    BotCommandScopeAllChatAdministrators,
     BotCommandScopeAllPrivateChats,
     BotCommandScopeAllGroupChats,
     BotCommandScopeChat
@@ -13,7 +14,8 @@ async def setup_bot_metadata(bot: Bot):
     """
     Sets up contextual command menus and bot descriptions via Telegram Bot API.
     - Private chats: personal schedule, teacher search, free rooms, meetings, etc.
-    - Group chats: today, tomorrow, week, settings.
+    - Group chats: today, tomorrow, week.
+    - Group administrators: the group menu plus bind group / bind topic / chat settings.
     - Admin chats: admin panel, synchronizations.
     """
     try:
@@ -33,18 +35,31 @@ async def setup_bot_metadata(bot: Bot):
         ]
         await bot.set_my_commands(private_commands, scope=BotCommandScopeAllPrivateChats())
 
-        # 2. Группы и супергруппы (беседы)
+        # 2. Группы и супергруппы (беседы) — только публичные команды
         group_commands = [
             BotCommand(command="today", description="Расписание на сегодня"),
             BotCommand(command="tomorrow", description="Расписание на завтра"),
             BotCommand(command="week", description="Расписание на неделю"),
             BotCommand(command="next_week", description="Следующая неделя"),
-            BotCommand(command="settings", description="⚙️ Настройки рассылки (для админов)"),
             BotCommand(command="help", description="Справка по командам чата"),
         ]
         await bot.set_my_commands(group_commands, scope=BotCommandScopeAllGroupChats())
 
-        # 3. Команды для администраторов бота
+        # 3. Команды для администраторов групп и супергрупп.
+        # Telegram показывает только самую конкретную область, поэтому публичные
+        # команды группы нужно продублировать. /settings остаётся алиасом
+        # /chat_settings в обработчике, но в меню его больше не рекламируем всем.
+        group_admin_commands = group_commands + [
+            BotCommand(command="setgroup", description="Привязать группу к чату"),
+            BotCommand(command="settopic", description="Привязать рассылку к теме"),
+            BotCommand(command="chat_settings", description="⚙️ Настройки авторассылки"),
+        ]
+        await bot.set_my_commands(
+            group_admin_commands,
+            scope=BotCommandScopeAllChatAdministrators(),
+        )
+
+        # 4. Команды для администраторов бота
         admin_commands = private_commands + [
             BotCommand(command="admin", description="👑 Панель администратора"),
             BotCommand(command="parser_status", description="Статус фонового парсера"),
@@ -56,7 +71,7 @@ async def setup_bot_metadata(bot: Bot):
             except Exception as e:
                 logging.debug(f"Could not set admin commands for {admin_id}: {e}")
 
-        # 4. Описание бота (отображается в пустом чате ДО нажатия кнопки Старт)
+        # 5. Описание бота (отображается в пустом чате ДО нажатия кнопки Старт)
         description_text = (
             "🎓 TimeSyncBot — умный помощник по расписанию ВятГУ.\n\n"
             "✨ Возможности:\n"
@@ -73,7 +88,7 @@ async def setup_bot_metadata(bot: Bot):
         except Exception as e:
             logging.debug(f"Could not set bot description: {e}")
 
-        # 5. Краткое описание бота (в профиле бота и при шеринге ссылки)
+        # 6. Краткое описание бота (в профиле бота и при шеринге ссылки)
         short_desc = "Умный бот расписания ВятГУ: пары, преподаватели, свободные аудитории и авто-рассылки в беседы."
         try:
             await bot.set_my_short_description(short_desc)
