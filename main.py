@@ -29,11 +29,27 @@ from tgbot.handlers.teacher import teacher_router
 from tgbot.handlers.feedback import feedback_router
 from tgbot.handlers.inline_mode import inline_router
 
-# Global references for the signal handler. They are assigned inside main()
-# because both objects are created there; the handler must not reach into
-# main()'s locals.
+# Global references and shutdown state for the signal handler. They are
+# assigned inside main() because the objects are created there; the handler
+# must not reach into main()'s locals.
 dispatcher = None
 parser_scheduler = None
+# Set by the handler: main() must not start polling after a shutdown signal.
+shutdown_requested = False
+# Set by main() right before start_polling: stop_polling() is only meaningful
+# once a long-polling cycle exists, and raises RuntimeError before that.
+polling_started = False
+
+# Strong references to tasks scheduled by the handler. The event loop keeps
+# only weak references, so without this a pending shutdown task could be
+# garbage collected before it runs.
+_shutdown_tasks: set[asyncio.Task] = set()
+
+
+def _schedule_shutdown(coro) -> None:
+    task = asyncio.create_task(coro)
+    _shutdown_tasks.add(task)
+    task.add_done_callback(_shutdown_tasks.discard)
 
 
 def signal_handler(sig, frame):
@@ -44,15 +60,20 @@ def signal_handler(sig, frame):
     closes every repository and the bot session. ``sys.exit`` here would raise
     ``SystemExit`` wherever the loop happens to be and skip that cleanup.
     """
+    global shutdown_requested
+    shutdown_requested = True
     logging.info("⏹️ Received shutdown signal, gracefully shutting down...")
-    if dispatcher:
-        asyncio.create_task(dispatcher.stop_polling())
     if parser_scheduler:
-        asyncio.create_task(parser_scheduler.close())
+        _schedule_shutdown(parser_scheduler.close())
+    # A SIGTERM during startup arrives before any long-polling cycle exists:
+    # stop_polling() would raise RuntimeError in a dangling task while main()
+    # went on to start polling. shutdown_requested makes main() exit instead.
+    if dispatcher and polling_started:
+        _schedule_shutdown(dispatcher.stop_polling())
 
 
 async def main():
-    global dispatcher, parser_scheduler
+    global dispatcher, parser_scheduler, polling_started
 
     setup_logging()
     logging.info("Starting bot...")
@@ -109,7 +130,16 @@ async def main():
     await setup_bot_metadata(bot)
 
     try:
+        # Set before the check: a signal is processed between bytecodes, so
+        # flag-first means a SIGTERM that lands here is seen by the check
+        # below, while one that lands after it is handled by stop_polling()
+        # once Dispatcher.start_polling owns a running cycle. The reverse
+        # order would let a signal slip through both paths and poll forever.
+        polling_started = True
         logging.info("Bot is ready and polling started!")
+        if shutdown_requested:
+            logging.info("⏹️ Shutdown requested before polling started; exiting.")
+            return
         await dp.start_polling(
             bot,
             user_repo=user_repo,
