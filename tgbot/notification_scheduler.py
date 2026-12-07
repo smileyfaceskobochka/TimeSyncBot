@@ -97,6 +97,7 @@ class NotificationSchedulerService(ParserSchedulerService):
                     chat_id=chat.chat_id,
                     message_thread_id=chat.topic_id,
                     text=msg_text,
+                    disable_notification=True,
                 )
                 if chat.pin_message:
                     try:
@@ -174,7 +175,9 @@ class NotificationSchedulerService(ParserSchedulerService):
                     lessons, now.date(), user.group_name, settings=user.settings, is_predicted=is_predicted
                 )
                 msg_text = f"🔔 <b>Ваше расписание на сегодня</b>\n\n{formatted_day}"
-                await self.bot.send_message(chat_id=user.telegram_id, text=msg_text)
+                await self.bot.send_message(
+                    chat_id=user.telegram_id, text=msg_text, disable_notification=True
+                )
             except Exception as e:
                 err_str = str(e).lower()
                 if any(s in err_str for s in ("forbidden", "blocked", "deactivated")):
