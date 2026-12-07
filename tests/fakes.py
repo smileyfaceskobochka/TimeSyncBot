@@ -37,11 +37,13 @@ class FakeMessage:
         if message_id is None:
             message_id = 0 if ephemeral_message_id else 1
         self.message_id = message_id
-        self.chat = SimpleNamespace(id=-100, type=chat_type)
+        self.chat = SimpleNamespace(id=-100, type=chat_type, title="Test Group")
         self.from_user = SimpleNamespace(
             id=user_id, full_name=full_name, username=username
         )
         self.bot = None
+        self.message_thread_id = None
+        self.sender_chat = None
         self.text = text
         self.caption = caption
         self.photo = photo
@@ -98,6 +100,40 @@ class FakeMessage:
                 {"reply_markup": reply_markup, **kwargs},
             )
         )
+
+    async def delete(self, **kwargs):
+        self.calls.append(("delete", kwargs))
+
+    async def delete_ephemeral(self, **kwargs):
+        self.calls.append(("delete_ephemeral", kwargs))
+
+
+class FakeBot:
+    """A bot that records outgoing messages instead of talking to Telegram.
+
+    ``get_chat_member`` reports a chat creator so ``_is_admin`` lets the caller
+    through; every ``send_message`` is kept with its full keyword arguments, so
+    tests can tell an ephemeral send (``ephemeral_message_parameters``) from a
+    normal one.
+    """
+
+    def __init__(self, member_status="creator"):
+        self.member_status = member_status
+        self.members_asked: list[tuple[int, int]] = []
+        self.sent: list[dict] = []
+        self.pinned: list[dict] = []
+
+    async def get_chat_member(self, chat_id, user_id):
+        self.members_asked.append((chat_id, user_id))
+        return SimpleNamespace(status=self.member_status)
+
+    async def send_message(self, chat_id=None, text=None, **kwargs):
+        self.sent.append({"chat_id": chat_id, "text": text, **kwargs})
+        return SimpleNamespace(message_id=len(self.sent) + 100)
+
+    async def pin_chat_message(self, **kwargs):
+        self.pinned.append(kwargs)
+        return True
 
 
 class FakeCallbackQuery:

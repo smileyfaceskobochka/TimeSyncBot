@@ -26,10 +26,17 @@ class FakeBot:
 
     def __init__(self):
         self.questions = []
+        self.sent = []
 
     async def get_chat_member(self, chat_id, user_id):
         self.questions.append((chat_id, user_id))
         return SimpleNamespace(status="creator")
+
+    async def send_message(self, chat_id=None, text=None, **kwargs):
+        # Ephemeral confirmation path: keep the full kwargs so tests can tell
+        # an ephemeral send from a plain group message.
+        self.sent.append({"chat_id": chat_id, "text": text, **kwargs})
+        return SimpleNamespace(message_id=1)
 
 
 class FakeMessage:
@@ -114,6 +121,7 @@ class FakeParserScheduler:
 def test_setgroup_without_cached_lessons_still_binds():
     message = FakeMessage()
     bot = FakeBot()
+    message.bot = bot
     schedule_repo = FakeScheduleRepo(has_lessons=False)
     group_chat_repo = FakeGroupChatRepo()
     parser_scheduler = FakeParserScheduler()
@@ -133,13 +141,18 @@ def test_setgroup_without_cached_lessons_still_binds():
     assert group_chat_repo.stored is not None
     assert group_chat_repo.stored.group_name == GROUP
     assert group_chat_repo.stored.chat_id == CHAT_ID
-    assert any(GROUP in text and "успешно привязана" in text for text in message.answers)
+
+    # The confirmation is ephemeral now: only the admin sees it.
+    assert any(
+        GROUP in sent["text"] and "успешно привязана" in sent["text"]
+        for sent in bot.sent
+    )
 
     # The schedule is fetched through the server gateway, exactly once.
     assert schedule_repo.tracked == [(GROUP, True)]
     assert parser_scheduler.run_groups_calls == [[GROUP]]
-    # One progress line plus the confirmation.
-    assert len(message.answers) == 2
+    # Only the progress line is public; the confirmation is ephemeral.
+    assert len(message.answers) == 1
 
 
 def test_bind_exact_without_cached_lessons_still_binds():
@@ -157,6 +170,7 @@ def test_bind_exact_without_cached_lessons_still_binds():
 
     callback.answer = answer
     bot = FakeBot()
+    message.bot = bot
     schedule_repo = FakeScheduleRepo(has_lessons=False)
     group_chat_repo = FakeGroupChatRepo()
     parser_scheduler = FakeParserScheduler()
@@ -176,12 +190,18 @@ def test_bind_exact_without_cached_lessons_still_binds():
     assert group_chat_repo.stored.group_name == GROUP
     assert parser_scheduler.run_groups_calls == [[GROUP]]
     assert message.deleted == 1
-    # Progress line plus the confirmation, from the callback path.
-    assert len(message.answers) == 2
+    # Only the progress line is public; the confirmation is ephemeral.
+    assert len(message.answers) == 1
+    assert any(
+        GROUP in sent["text"] and "успешно привязана" in sent["text"]
+        for sent in bot.sent
+    )
 
 
 def test_setgroup_with_cached_lessons_sends_only_confirmation():
     message = FakeMessage()
+    bot = FakeBot()
+    message.bot = bot
     schedule_repo = FakeScheduleRepo(has_lessons=True)
     group_chat_repo = FakeGroupChatRepo()
     parser_scheduler = FakeParserScheduler()
@@ -189,7 +209,7 @@ def test_setgroup_with_cached_lessons_sends_only_confirmation():
     asyncio.run(
         cmd_set_group(
             message,
-            FakeBot(),
+            bot,
             schedule_repo,
             group_chat_repo,
             parser_scheduler,
@@ -198,8 +218,11 @@ def test_setgroup_with_cached_lessons_sends_only_confirmation():
 
     assert group_chat_repo.upserts == 1
     assert group_chat_repo.stored.group_name == GROUP
-    # Nothing to fetch, so no progress line — just the confirmation.
-    assert len(message.answers) == 1
+    # Nothing to fetch, so no progress line — just the ephemeral confirmation.
+    assert message.answers == []
+    assert len(bot.sent) == 1
+    assert "успешно привязана" in bot.sent[0]["text"]
+    assert bot.sent[0]["ephemeral_message_parameters"].receiver_user_id == 42
     assert parser_scheduler.run_groups_calls == []
     assert schedule_repo.tracked == []
 
@@ -207,6 +230,8 @@ def test_setgroup_with_cached_lessons_sends_only_confirmation():
 def test_bind_survives_progress_send_failure():
     """A failed progress notice must not abort the binding itself."""
     message = FakeMessage(fail_answer_on="⏳")
+    bot = FakeBot()
+    message.bot = bot
     schedule_repo = FakeScheduleRepo(has_lessons=False)
     group_chat_repo = FakeGroupChatRepo()
     parser_scheduler = FakeParserScheduler()
@@ -214,7 +239,7 @@ def test_bind_survives_progress_send_failure():
     asyncio.run(
         cmd_set_group(
             message,
-            FakeBot(),
+            bot,
             schedule_repo,
             group_chat_repo,
             parser_scheduler,

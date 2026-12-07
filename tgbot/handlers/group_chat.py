@@ -9,7 +9,8 @@ from aiogram.types import (
     CallbackQuery, 
     ChatMemberUpdated, 
     InlineKeyboardMarkup, 
-    InlineKeyboardButton
+    InlineKeyboardButton,
+    EphemeralMessageParameters,
 )
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
@@ -54,6 +55,44 @@ async def _is_admin(
     except Exception as e:
         logging.error(f"Error checking chat admin status for user {user_id} in chat {chat_id}: {e}")
         return False
+
+
+def _is_ephemeral(message) -> bool:
+    """Ephemeral panels are edited and deleted with the ephemeral methods."""
+    return bool(getattr(message, "ephemeral_message_id", None))
+
+
+async def _delete_panel(message: Message):
+    if _is_ephemeral(message):
+        return await message.delete_ephemeral()
+    return await message.delete()
+
+
+async def _reply_ephemeral(
+    message: Message,
+    text: str,
+    reply_markup: Optional[InlineKeyboardMarkup] = None,
+    *,
+    receiver_user_id: Optional[int] = None,
+):
+    """Answer an admin privately in groups, normally in private chats.
+
+    Group-admin confirmations expose the bound group, the post time and the
+    topic id, so in a group they are sent with ``EphemeralMessageParameters``
+    and only the requesting admin sees them.  Callback handlers must pass the
+    presser as ``receiver_user_id``: the message they reply to belongs to the
+    bot, so ``message.from_user`` is not the admin.
+    """
+    if message.chat.type in ("group", "supergroup"):
+        return await message.bot.send_message(
+            chat_id=message.chat.id,
+            text=text,
+            reply_markup=reply_markup,
+            ephemeral_message_parameters=EphemeralMessageParameters(
+                receiver_user_id=receiver_user_id or message.from_user.id
+            ),
+        )
+    return await message.answer(text, reply_markup=reply_markup)
 
 
 # ================= ПРИВЕТСТВИЕ ПРИ ДОБАВЛЕНИИ В ЧАТ =================
@@ -159,7 +198,9 @@ async def _finalize_bind_group(
     chosen_group: str, 
     group_chat_repo: GroupChatRepository, 
     schedule_repo: ScheduleRepository,
-    parser_scheduler: ParserSchedulerService
+    parser_scheduler: ParserSchedulerService,
+    *,
+    receiver_user_id: Optional[int] = None,
 ):
     # Проверяем наличие занятий в БД, при необходимости загружаем на сервере
     has_lessons = await schedule_repo.has_lessons_for_group(chosen_group)
@@ -200,14 +241,16 @@ async def _finalize_bind_group(
 
     topic_str = f"\n💬 <b>Тема (топик):</b> привязано к этой теме (#{chat.topic_id})." if chat.topic_id else ""
 
-    await message.answer(
+    await _reply_ephemeral(
+        message,
         f"✅ <b>Группа {chosen_group} успешно привязана к чату!</b>\n\n"
         f"⏰ <b>Авторассылка:</b> включена каждое утро в <b>{chat.post_time}</b>.{topic_str}\n"
         f"📌 <b>Команды для участников:</b>\n"
         f"• <code>/today</code> — пары на сегодня\n"
         f"• <code>/tomorrow</code> — пары на завтра\n"
         f"• <code>/week</code> — расписание на неделю\n"
-        f"• <code>/chat_settings</code> — изменить время или отключить рассылку"
+        f"• <code>/chat_settings</code> — изменить время или отключить рассылку",
+        receiver_user_id=receiver_user_id,
     )
 
 
@@ -247,7 +290,8 @@ async def cmd_set_topic(
 
     chat.topic_id = message.message_thread_id
     await group_chat_repo.upsert_chat(chat)
-    await message.reply(
+    await _reply_ephemeral(
+        message,
         f"✅ <b>Тема успешно привязана!</b> (ID: <code>#{message.message_thread_id}</code>)\n"
         f"Ежедневная авторассылка и закрепление расписания будут происходить в этой теме."
     )
@@ -421,9 +465,10 @@ async def cmd_group_settings(
         )
 
     is_supergroup = (message.chat.type == "supergroup")
-    await message.answer(
-        _get_settings_text(chat), 
-        reply_markup=get_group_chat_settings_kb(chat, is_supergroup=is_supergroup)
+    await _reply_ephemeral(
+        message,
+        _get_settings_text(chat),
+        reply_markup=get_group_chat_settings_kb(chat, is_supergroup=is_supergroup),
     )
 
 
@@ -448,13 +493,20 @@ async def handle_group_chat_callbacks(
     chat_id = callback.message.chat.id
 
     if action == "close":
-        await callback.message.delete()
+        await _delete_panel(callback.message)
         return
 
     if action == "bind_exact":
         chosen_group = callback_data.value
-        await callback.message.delete()
-        await _finalize_bind_group(callback.message, chosen_group, group_chat_repo, schedule_repo, parser_scheduler)
+        await _delete_panel(callback.message)
+        await _finalize_bind_group(
+            callback.message,
+            chosen_group,
+            group_chat_repo,
+            schedule_repo,
+            parser_scheduler,
+            receiver_user_id=callback.from_user.id,
+        )
         return
 
     chat = await group_chat_repo.get_chat(chat_id)
@@ -541,12 +593,19 @@ async def handle_group_chat_callbacks(
                 )
             except Exception as pin_err:
                 logging.debug(f"Не удалось закрепить сообщение: {pin_err}")
-        await callback.answer("Расписание отправлено!")
+        await _reply_ephemeral(
+            callback.message,
+            "✅ Расписание отправлено!",
+            receiver_user_id=callback.from_user.id,
+        )
+        await callback.answer()
         return
 
     # Обновляем текст и клавиатуру настроек
     is_supergroup = (callback.message.chat.type == "supergroup")
-    await callback.message.edit_text(
-        _get_settings_text(chat), 
-        reply_markup=get_group_chat_settings_kb(chat, is_supergroup=is_supergroup)
-    )
+    text = _get_settings_text(chat)
+    reply_markup = get_group_chat_settings_kb(chat, is_supergroup=is_supergroup)
+    if _is_ephemeral(callback.message):
+        await callback.message.edit_ephemeral_text(text=text, reply_markup=reply_markup)
+    else:
+        await callback.message.edit_text(text, reply_markup=reply_markup)
