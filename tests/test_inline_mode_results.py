@@ -92,6 +92,27 @@ class FakeTeacherGateway:
         return None
 
 
+class FakeStartUserRepo:
+    """Minimal repository for the ``/start`` handler."""
+
+    def __init__(self):
+        self.users = {}
+
+    async def get_user(self, user_id):
+        return None
+
+    async def upsert_user(self, user):
+        self.users[user.telegram_id] = user
+
+    async def get_settings(self):
+        return {}
+
+
+class FakeState:
+    async def clear(self):
+        pass
+
+
 def _run(inline_query, teachers=None):
     return asyncio.run(
         handle_inline_query(
@@ -124,7 +145,12 @@ def test_answer_inline_query_has_top_button():
     answer = inline_query.bot.answers[-1]
     button = answer.get("button")
     assert button is not None, "answerInlineQuery must carry a top button"
-    assert button.url == f"https://t.me/{BOT_USERNAME}"
+    assert button.start_parameter == "inline", (
+        "the top button must use the documented deep-link field"
+    )
+    assert not (button.model_extra or {}), (
+        "the top button must not carry fabricated Bot API fields"
+    )
     assert inline_query.bot.me_calls == 1, "the bot username must be fetched once"
 
 
@@ -179,3 +205,44 @@ def test_teacher_results_paginate():
         assert any(teacher in article.title for article in all_results), (
             f"teacher {teacher!r} disappeared from pagination"
         )
+
+
+def test_beyond_last_page_still_answers_a_card():
+    teachers = [f"Преподаватель {index:02d}" for index in range(15)]
+
+    # 15 teachers x 2 cards = 30 articles, so offset 30 is one page past the end.
+    page = FakeInlineQuery(query="Преподаватель", offset="30")
+    _run(page, teachers=teachers)
+
+    answer = page.bot.answers[-1]
+    assert answer["results"], (
+        "an offset past the last page must still answer with a fallback card"
+    )
+    assert answer.get("next_offset") in (None, "")
+
+
+def test_start_handler_tolerates_inline_payload(monkeypatch):
+    from datetime import datetime
+
+    from aiogram.types import Chat, Message, User
+
+    import tgbot.handlers.user as user_handlers
+
+    message = Message(
+        message_id=1,
+        date=datetime.now(),
+        chat=Chat(id=42, type="private"),
+        from_user=User(id=42, is_bot=False, first_name="Test"),
+        text="/start inline",
+    )
+    seen = []
+
+    async def fake_menu(target, user, bot_settings, state):
+        seen.append(user.telegram_id)
+
+    monkeypatch.setattr(user_handlers, "show_main_menu", fake_menu)
+    asyncio.run(
+        user_handlers.cmd_start(message, FakeStartUserRepo(), FakeState())
+    )
+
+    assert seen == [42], "the /start handler must ignore the deep-link payload"

@@ -75,7 +75,10 @@ async def handle_inline_query(
     bot_user = await inline_query.bot.me()
     bot_uname = bot_user.username or "vyatsuts_bot"
     open_bot_markup = _open_bot_keyboard(bot_uname)
-    top_button = InlineQueryResultsButton(text=BOT_BUTTON_TEXT, url=_bot_url(bot_uname))
+    top_button = InlineQueryResultsButton(
+        text=BOT_BUTTON_TEXT,
+        start_parameter="inline",
+    )
 
     # 1. Если запрос пустой — показываем персональное расписание пользователя
     if not query:
@@ -301,7 +304,8 @@ async def handle_inline_query(
 
     # 4. Никогда не отвечаем пустотой: иначе клиент показывает «нет результатов»
     # и кажется, что инлайн «не работает» (кейс @vyatsuts_bot Долженкова).
-    if total_articles == 0:
+    # Пустая страница (offset за последней карточкой) тоже получает карточку.
+    if total_articles == 0 or not results:
         results = [
             InlineQueryResultArticle(
                 id=hashlib.md5(f"nores_{query}_{today.isoformat()}".encode()).hexdigest(),
