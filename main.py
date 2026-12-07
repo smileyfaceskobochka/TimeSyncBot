@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import signal
-import sys
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from tgbot.client.gateway import (
@@ -30,20 +29,30 @@ from tgbot.handlers.teacher import teacher_router
 from tgbot.handlers.feedback import feedback_router
 from tgbot.handlers.inline_mode import inline_router
 
-# Global reference for signal handler
+# Global references for the signal handler. They are assigned inside main()
+# because both objects are created there; the handler must not reach into
+# main()'s locals.
+dispatcher = None
 parser_scheduler = None
 
 
 def signal_handler(sig, frame):
-    """Handle graceful shutdown on SIGTERM/SIGINT"""
+    """Handle graceful shutdown on SIGTERM/SIGINT.
+
+    Stop polling instead of exiting the interpreter: ``Dispatcher.stop_polling``
+    lets ``start_polling`` return normally, so ``main()``'s ``finally`` block
+    closes every repository and the bot session. ``sys.exit`` here would raise
+    ``SystemExit`` wherever the loop happens to be and skip that cleanup.
+    """
     logging.info("⏹️ Received shutdown signal, gracefully shutting down...")
+    if dispatcher:
+        asyncio.create_task(dispatcher.stop_polling())
     if parser_scheduler:
         asyncio.create_task(parser_scheduler.close())
-    sys.exit(0)
 
 
 async def main():
-    global parser_scheduler
+    global dispatcher, parser_scheduler
 
     setup_logging()
     logging.info("Starting bot...")
@@ -64,6 +73,7 @@ async def main():
 
     bot = Bot(token=config.BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
     dp = Dispatcher()
+    dispatcher = dp
 
     parser_scheduler = NotificationSchedulerService(
         schedule_repo=schedule_repo,
