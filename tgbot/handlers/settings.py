@@ -49,7 +49,8 @@ async def toggle_setting(callback: CallbackQuery, callback_data: SettingCb, user
         await callback.answer("Пользователь не найден", show_alert=True)
         return
         
-    current_val = getattr(user.settings, callback_data.field, False)
+    settings = user.settings
+    current_val = getattr(settings, callback_data.field, False)
     new_val = not current_val
 
     # Если пользователь пытается включить рассылку или алерты, но не выбрал группу
@@ -57,13 +58,14 @@ async def toggle_setting(callback: CallbackQuery, callback_data: SettingCb, user
         await callback.answer("⚠️ Сначала привяжите учебную группу через поиск!", show_alert=True)
         return
 
-    setattr(user.settings, callback_data.field, new_val)
-    
+    setattr(settings, callback_data.field, new_val)
+    user.settings = settings
+
     # Save to DB
     await user_repo.upsert_user(user)
     
     # Update keyboard
-    await callback.message.edit_reply_markup(reply_markup=get_user_settings_kb(user.settings))
+    await callback.message.edit_reply_markup(reply_markup=get_user_settings_kb(settings))
     status_text = "включено" if new_val else "выключено"
     await callback.answer(f"Настройка обновлена: {status_text}")
 
@@ -74,12 +76,14 @@ async def change_digest_time(callback: CallbackQuery, callback_data: DigestTimeC
     if not user:
         return await callback.answer("Пользователь не найден", show_alert=True)
 
+    settings = user.settings
     delta = -30 if callback_data.action == "minus" else 30
-    user.settings.notify_daily_time = _shift_time(user.settings.notify_daily_time, delta)
+    settings.notify_daily_time = _shift_time(settings.notify_daily_time, delta)
+    user.settings = settings
     await user_repo.upsert_user(user)
 
-    await callback.message.edit_reply_markup(reply_markup=get_user_settings_kb(user.settings))
-    await callback.answer(f"Время дайджеста: {user.settings.notify_daily_time}")
+    await callback.message.edit_reply_markup(reply_markup=get_user_settings_kb(settings))
+    await callback.answer(f"Время дайджеста: {settings.notify_daily_time}")
 
 
 @settings_router.callback_query(ReminderMinutesCb.filter())
@@ -88,12 +92,14 @@ async def change_reminder_minutes(callback: CallbackQuery, callback_data: Remind
     if not user:
         return await callback.answer("Пользователь не найден", show_alert=True)
 
+    settings = user.settings
     delta = -5 if callback_data.action == "minus" else 5
-    user.settings.notify_before_minutes = _shift_minutes(user.settings.notify_before_minutes, delta)
+    settings.notify_before_minutes = _shift_minutes(settings.notify_before_minutes, delta)
+    user.settings = settings
     await user_repo.upsert_user(user)
 
-    await callback.message.edit_reply_markup(reply_markup=get_user_settings_kb(user.settings))
-    await callback.answer(f"Грань напоминания: {user.settings.notify_before_minutes} мин")
+    await callback.message.edit_reply_markup(reply_markup=get_user_settings_kb(settings))
+    await callback.answer(f"Грань напоминания: {settings.notify_before_minutes} мин")
 
 
 @settings_router.callback_query(ElectiveCb.filter(F.action == "menu"))

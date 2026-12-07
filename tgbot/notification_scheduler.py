@@ -179,8 +179,10 @@ class NotificationSchedulerService(ParserSchedulerService):
                 err_str = str(e).lower()
                 if any(s in err_str for s in ("forbidden", "blocked", "deactivated")):
                     logger.warning(f"🚫 Пользователь {user.telegram_id} заблокировал бота.")
-                    user.settings.notify_daily = False
-                    user.settings.notify_before_lesson = False
+                    settings = user.settings
+                    settings.notify_daily = False
+                    settings.notify_before_lesson = False
+                    user.settings = settings
                     await self.user_repo.upsert_user(user)
                 else:
                     logger.error(f"❌ Ошибка отправки расписания пользователю {user.telegram_id}: {e}")
@@ -246,7 +248,9 @@ class NotificationSchedulerService(ParserSchedulerService):
                             except Exception as e:
                                 err_str = str(e).lower()
                                 if any(s in err_str for s in ("forbidden", "blocked")):
-                                    user.settings.notify_before_lesson = False
+                                    settings = user.settings
+                                    settings.notify_before_lesson = False
+                                    user.settings = settings
                                     await self.user_repo.upsert_user(user)
                                 else:
                                     logger.error(f"❌ Ошибка отправки алерта о паре {user.telegram_id}: {e}")
