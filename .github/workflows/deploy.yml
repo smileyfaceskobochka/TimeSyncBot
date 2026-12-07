@@ -1,0 +1,118 @@
+name: Deploy
+
+# Manual only until the first dry run is verified on the VPS. After that,
+# enable the push trigger below so every green master commit deploys:
+#
+# on:
+#   push:
+#     branches: [master]
+#   workflow_dispatch:
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; never cancel a running deploy midway through a rebuild.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  # Override with a repository/environment variable (settings > Variables) or
+  # set the same name in the job; defaults to ~/TimeSyncBot on the VPS.
+  DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '~/TimeSyncBot' }}
+
+jobs:
+  deploy:
+    name: Deploy to production
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      # Deployment is self-contained: it must never ship code that fails tests.
+      - name: Run the test suite
+        env:
+          DATA_DIR: ${{ runner.temp }}/timesync-data
+          DB_DIR: ${{ runner.temp }}/timesync-data
+        run: |
+          python -m pytest -q \
+            --junitxml=junit.xml \
+            --cov=core --cov=server --cov=tgbot \
+            --cov-report=xml
+
+      - name: Configure SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 644 "$HOME/.ssh/known_hosts"
+
+      - name: Build the deployment archive
+        run: |
+          tar --exclude=.env --exclude=.git --exclude=data --exclude=logs \
+              --exclude=__pycache__ --exclude=.venv --exclude=.superpowers \
+              --exclude=docs/superpowers -czf /tmp/deploy.tgz .
+
+      - name: Upload the archive
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          scp -i "$HOME/.ssh/deploy_key" \
+              -o IdentitiesOnly=yes \
+              -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+              /tmp/deploy.tgz "$VPS_USER@$VPS_HOST:$DEPLOY_DIR/deploy.tgz"
+
+      - name: Release on the VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh -i "$HOME/.ssh/deploy_key" \
+              -o IdentitiesOnly=yes \
+              -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+              "$VPS_USER@$VPS_HOST" bash -s -- "$DEPLOY_DIR" <<'REMOTE'
+          set -euo pipefail
+          # Expand a leading ~ against the remote account's home directory.
+          deploy_dir="${1/#\~/$HOME}"
+          cd "$deploy_dir"
+
+          # Keep the running image reachable in case the new one fails.
+          docker tag timesync:latest timesync:previous || true
+
+          tar -xzf deploy.tgz
+          docker compose up -d --build
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/api/health >/dev/null; then
+              echo "server is healthy"
+              docker compose ps
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "server did not become healthy after 60 seconds" >&2
+          docker compose ps >&2 || true
+          docker compose logs --tail=50 timesync-server >&2 || true
+          exit 1
+          REMOTE
