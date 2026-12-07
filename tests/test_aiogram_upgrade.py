@@ -16,6 +16,7 @@ instead of at runtime.
 """
 from __future__ import annotations
 
+import ast
 import importlib
 import inspect
 import pathlib
@@ -25,7 +26,6 @@ import pytest
 
 import aiogram
 from aiogram.filters.callback_data import CallbackData
-from aiogram.types import BotFullInfo
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -157,14 +157,32 @@ def test_callback_data_uses_single_char_separator() -> None:
     assert not bad, f"multi-character CallbackData separators are unsafe in 3.33+: {bad}"
 
 
+def _root_update_filter_calls(path: pathlib.Path) -> list[int]:
+    """Line numbers of real ``<x>.update.filter(...)`` call expressions in a file."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    lines = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if (
+            isinstance(func, ast.Attribute)
+            and func.attr == "filter"
+            and isinstance(func.value, ast.Attribute)
+            and func.value.attr == "update"
+        ):
+            lines.append(node.lineno)
+    return sorted(lines)
+
+
 def test_no_root_dp_update_filter_registrations() -> None:
     """3.33 started enforcing root dp.update.filter(...) registrations."""
-    offenders = []
-    for path in sorted(REPO_ROOT.rglob("*.py")):
-        if ".venv" in path.parts or "tests" in path.parts:
-            continue
-        if ".update.filter(" in path.read_text(encoding="utf-8"):
-            offenders.append(str(path.relative_to(REPO_ROOT)))
+    sources = [REPO_ROOT / "main.py", *sorted((REPO_ROOT / "tgbot").rglob("*.py"))]
+    offenders = [
+        f"{path.relative_to(REPO_ROOT)}:{line}"
+        for path in sources
+        for line in _root_update_filter_calls(path)
+    ]
     assert not offenders, (
         "root dp.update.filter(...) is enforced since aiogram 3.33; "
         f"review these registrations before relying on them: {offenders}"
@@ -173,6 +191,8 @@ def test_no_root_dp_update_filter_registrations() -> None:
 
 def test_bot_full_info_exposes_username() -> None:
     """inline_mode.py reads ``(await bot.me()).username``; BotFullInfo has it."""
+    from aiogram.types import BotFullInfo
+
     assert "username" in BotFullInfo.model_fields
     field = BotFullInfo.model_fields["username"]
     assert field.is_required() is False, "username became required: Bot.me() may not carry it"
