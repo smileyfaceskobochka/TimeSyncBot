@@ -1,0 +1,48 @@
+name: Reachability
+
+# The vyatsu.ru catalogs and teacher reports move without notice; when they
+# do, the parsers break silently and the bot serves a stale database.  This
+# job hits the live sources once a day so that drift shows up here instead of
+# in a user report.
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reachability
+  cancel-in-progress: false
+
+jobs:
+  reachability:
+    name: vyatsu sources (live)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      # No data/ directory in CI: the test falls back to a fixture report URL
+      # when data/piculi.db is absent, so this must not depend on the database.
+      - name: Check the live sources
+        env:
+          VYATSU_NETWORK: "1"
+          DATA_DIR: ${{ runner.temp }}/timesync-data
+          DB_DIR: ${{ runner.temp }}/timesync-data
+        run: python -m pytest tests/test_vyatsu_reachability.py -q
