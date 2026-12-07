@@ -15,11 +15,35 @@ class FakeMessage:
     has ``ephemeral_message_id is None``.
     """
 
-    def __init__(self, ephemeral_message_id=None, chat_type="private"):
+    def __init__(
+        self,
+        ephemeral_message_id=None,
+        chat_type="private",
+        *,
+        text=None,
+        caption=None,
+        photo=None,
+        document=None,
+        video=None,
+        voice=None,
+        user_id=42,
+        full_name="Test User",
+        username=None,
+    ):
         self.ephemeral_message_id = ephemeral_message_id
         self.chat = SimpleNamespace(id=-100, type=chat_type)
-        self.from_user = SimpleNamespace(id=42)
+        self.from_user = SimpleNamespace(
+            id=user_id, full_name=full_name, username=username
+        )
         self.bot = None
+        self.text = text
+        self.caption = caption
+        self.photo = photo
+        self.document = document
+        self.video = video
+        self.voice = voice
+        self.reactions: list = []
+        self.copied_to: list[int] = []
         self.calls: list[tuple[str, dict]] = []
         self.answers: list[str] = []
 
@@ -36,6 +60,12 @@ class FakeMessage:
         self.calls.append(
             ("answer", {"text": text, "reply_markup": reply_markup, **kwargs})
         )
+
+    async def react(self, reactions):
+        self.reactions.append(reactions)
+
+    async def copy_to(self, chat_id):
+        self.copied_to.append(chat_id)
 
     async def edit_text(self, text=None, reply_markup=None, **kwargs):
         self.calls.append(

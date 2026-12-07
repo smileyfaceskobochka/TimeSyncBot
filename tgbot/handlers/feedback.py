@@ -1,3 +1,4 @@
+import html
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import Optional
@@ -17,6 +18,69 @@ from tgbot.keyboards.callback_data import FeedbackCb
 from tgbot.keyboards.inline import get_feedback_cancel_kb, get_feedback_admin_kb
 
 feedback_router = Router()
+
+# Telegram limits: caption 1024 characters, message text 4096 characters.
+CAPTION_LIMIT = 1024
+MESSAGE_LIMIT = 4096
+TRUNCATION_MARK = "…"
+
+
+def _truncate_escaped(text: str, budget: int) -> str:
+    """HTML-escape ``text`` and cut it to at most ``budget`` characters.
+
+    The cut is applied to the escaped string, so user text can never leak raw
+    markup into the header. A trailing half-written entity (``&am``) is dropped
+    so the result is still parseable HTML.
+    """
+    escaped = html.escape(text)
+    if len(escaped) <= budget:
+        return escaped
+    if budget <= 0:
+        return ""
+    if budget <= len(TRUNCATION_MARK):
+        return escaped[:budget]
+
+    cut = escaped[: budget - len(TRUNCATION_MARK)]
+    entity_start = cut.rfind("&")
+    if entity_start != -1 and ";" not in cut[entity_start:]:
+        cut = cut[:entity_start]
+    return cut + TRUNCATION_MARK
+
+
+def _build_admin_header(
+    *,
+    user_id: int,
+    user_name: str,
+    username_str: str,
+    group_str: str,
+    now_str: str,
+    feedback_text: Optional[str],
+    limit: int,
+) -> str:
+    """Render the admin header within ``limit`` characters, HTML-safe.
+
+    ``feedback_text`` is the raw user fragment and is escaped here. The textual
+    budget is measured on the escaped output because Telegram counts the
+    characters actually sent in the HTML message.
+    """
+    prefix = (
+        "📬 <b>Новый отзыв / предложение!</b>\n\n"
+        f"👤 <b>От:</b> <a href=\"tg://user?id={user_id}\">{html.escape(user_name)}</a> "
+        f"({html.escape(username_str)})\n"
+        f"🆔 <b>ID:</b> <code>{user_id}</code>\n"
+        f"👥 <b>Группа:</b> {html.escape(group_str)}\n"
+        f"🕒 <b>Время:</b> {now_str} MSK\n\n"
+        "💬 <b>Сообщение:</b>\n"
+    )
+
+    if feedback_text is None:
+        # Our own placeholder markup, not user input: keep the italics.
+        body = "<i>[Без текста / прикреплено медиа]</i>"
+        body = body[: max(limit - len(prefix), 0)]
+    else:
+        body = _truncate_escaped(feedback_text, limit - len(prefix))
+
+    return prefix + body
 
 
 # ================= НАЧАЛО ДИАЛОГА ОТЗЫВА =================
@@ -70,16 +134,18 @@ async def process_feedback(
     msk_tz = timezone(timedelta(hours=3))
     now_str = datetime.now(msk_tz).strftime("%d.%m.%Y %H:%M")
 
-    feedback_text = message.text or message.caption or "<i>[Без текста / прикреплено медиа]</i>"
+    feedback_text = message.text or message.caption
 
-    admin_header = (
-        "📬 <b>Новый отзыв / предложение!</b>\n\n"
-        f"👤 <b>От:</b> <a href=\"tg://user?id={user_id}\">{user_name}</a> ({username_str})\n"
-        f"🆔 <b>ID:</b> <code>{user_id}</code>\n"
-        f"👥 <b>Группа:</b> {group_str}\n"
-        f"🕒 <b>Время:</b> {now_str} MSK\n\n"
-        f"💬 <b>Сообщение:</b>\n{feedback_text}"
-    )
+    header_kwargs = {
+        "user_id": user_id,
+        "user_name": user_name,
+        "username_str": username_str,
+        "group_str": group_str,
+        "now_str": now_str,
+        "feedback_text": feedback_text,
+    }
+    admin_header = _build_admin_header(**header_kwargs, limit=MESSAGE_LIMIT)
+    admin_caption = _build_admin_header(**header_kwargs, limit=CAPTION_LIMIT)
 
     admin_kb = get_feedback_admin_kb(user_id=user_id, username=username)
     admin_ids = config.ADMIN_IDS
@@ -97,28 +163,28 @@ async def process_feedback(
                 await bot.send_photo(
                     chat_id=admin_id,
                     photo=message.photo[-1].file_id,
-                    caption=admin_header[:1024],
+                    caption=admin_caption,
                     reply_markup=admin_kb
                 )
             elif message.document:
                 await bot.send_document(
                     chat_id=admin_id,
                     document=message.document.file_id,
-                    caption=admin_header[:1024],
+                    caption=admin_caption,
                     reply_markup=admin_kb
                 )
             elif message.video:
                 await bot.send_video(
                     chat_id=admin_id,
                     video=message.video.file_id,
-                    caption=admin_header[:1024],
+                    caption=admin_caption,
                     reply_markup=admin_kb
                 )
             elif message.voice:
                 await bot.send_voice(
                     chat_id=admin_id,
                     voice=message.voice.file_id,
-                    caption=admin_header[:1024],
+                    caption=admin_caption,
                     reply_markup=admin_kb
                 )
             else:
@@ -139,6 +205,15 @@ async def process_feedback(
 
     builder = InlineKeyboardBuilder()
     builder.button(text="« Главное меню", callback_data="cmd_start")
+
+    if delivered_count == 0:
+        await message.answer(
+            "⚠️ <b>Не удалось отправить обратную связь</b>\n\n"
+            "Не получилось передать ваше сообщение администрации. "
+            "Пожалуйста, попробуйте отправить его ещё раз позже.",
+            reply_markup=builder.as_markup()
+        )
+        return
 
     await message.answer(
         "✅ <b>Спасибо за обратную связь!</b>\n\n"
