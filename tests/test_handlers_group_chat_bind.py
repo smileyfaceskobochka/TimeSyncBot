@@ -24,15 +24,20 @@ CHAT_ID = -100500
 class FakeBot:
     """The caller is a chat administrator as far as the handler is concerned."""
 
-    def __init__(self):
+    def __init__(self, fail_on: str | None = None):
         self.questions = []
         self.sent = []
+        # Mimic a delivery failure for one kind of message (migrated chat,
+        # deleted topic, transient Telegram error, ...).
+        self.fail_on = fail_on
 
     async def get_chat_member(self, chat_id, user_id):
         self.questions.append((chat_id, user_id))
         return SimpleNamespace(status="creator")
 
     async def send_message(self, chat_id=None, text=None, **kwargs):
+        if self.fail_on and self.fail_on in (text or ""):
+            raise RuntimeError("Telegram server error: message not delivered")
         # Ephemeral confirmation path: keep the full kwargs so tests can tell
         # an ephemeral send from a plain group message.
         self.sent.append({"chat_id": chat_id, "text": text, **kwargs})
@@ -40,7 +45,7 @@ class FakeBot:
 
 
 class FakeMessage:
-    def __init__(self, text: str = f"/setgroup {GROUP}", fail_answer_on: str | None = None):
+    def __init__(self, text: str = f"/setgroup {GROUP}"):
         self.text = text
         self.chat = SimpleNamespace(id=CHAT_ID, title="Чат группы", type="supergroup")
         self.from_user = SimpleNamespace(id=42)
@@ -49,17 +54,12 @@ class FakeMessage:
         self.replies = []
         self.answers = []
         self.deleted = 0
-        # Mimic a delivery failure for one kind of message (migrated chat,
-        # deleted topic, transient Telegram error, ...).
-        self.fail_answer_on = fail_answer_on
 
     async def reply(self, text, **kwargs):
         self.replies.append(text)
         return SimpleNamespace(message_id=1)
 
     async def answer(self, text, **kwargs):
-        if self.fail_answer_on and self.fail_answer_on in text:
-            raise RuntimeError("Telegram server error: message not delivered")
         self.answers.append(text)
         return SimpleNamespace(message_id=1)
 
@@ -143,16 +143,21 @@ def test_setgroup_without_cached_lessons_still_binds():
     assert group_chat_repo.stored.chat_id == CHAT_ID
 
     # The confirmation is ephemeral now: only the admin sees it.
-    assert any(
-        GROUP in sent["text"] and "успешно привязана" in sent["text"]
-        for sent in bot.sent
-    )
+    confirmations = [
+        sent for sent in bot.sent if "успешно привязана" in sent["text"]
+    ]
+    assert len(confirmations) == 1
+    assert confirmations[0]["ephemeral_message_parameters"] is not None
+
+    # The progress line is ephemeral too: no bound-group chatter in the chat.
+    progress = [sent for sent in bot.sent if "⏳" in sent["text"]]
+    assert len(progress) == 1
+    assert progress[0]["ephemeral_message_parameters"] is not None
+    assert message.answers == []
 
     # The schedule is fetched through the server gateway, exactly once.
     assert schedule_repo.tracked == [(GROUP, True)]
     assert parser_scheduler.run_groups_calls == [[GROUP]]
-    # Only the progress line is public; the confirmation is ephemeral.
-    assert len(message.answers) == 1
 
 
 def test_bind_exact_without_cached_lessons_still_binds():
@@ -160,6 +165,7 @@ def test_bind_exact_without_cached_lessons_still_binds():
     message = FakeMessage()
     message.text = None  # the callback message carries no command text
     callback = SimpleNamespace(
+        id="callback-bind",
         message=message,
         from_user=SimpleNamespace(id=42),
         answers=[],
@@ -189,13 +195,31 @@ def test_bind_exact_without_cached_lessons_still_binds():
     assert group_chat_repo.upserts == 1
     assert group_chat_repo.stored.group_name == GROUP
     assert parser_scheduler.run_groups_calls == [[GROUP]]
-    assert message.deleted == 1
-    # Only the progress line is public; the confirmation is ephemeral.
-    assert len(message.answers) == 1
-    assert any(
-        GROUP in sent["text"] and "успешно привязана" in sent["text"]
-        for sent in bot.sent
+
+    # The callback is answered so the button spinner stops.
+    assert callback.answers == [(None, False)]
+
+    # Bot API 10.3 replaces the public picker for the presser only; the picker
+    # itself must survive for the rest of the chat.
+    assert message.deleted == 0, "the picker was deleted for the whole chat"
+    confirmations = [
+        sent for sent in bot.sent if "успешно привязана" in sent["text"]
+    ]
+    assert len(confirmations) == 1
+    params = confirmations[0]["ephemeral_message_parameters"]
+    assert params is not None
+    assert params.callback_query_id
+    assert params.replace_callback_query_message is True
+
+    # The progress line is ephemeral as well and never replaces the picker.
+    progress = [sent for sent in bot.sent if "⏳" in sent["text"]]
+    assert len(progress) == 1
+    assert progress[0]["ephemeral_message_parameters"] is not None
+    assert (
+        progress[0]["ephemeral_message_parameters"].replace_callback_query_message
+        is not True
     )
+    assert message.answers == []
 
 
 def test_setgroup_with_cached_lessons_sends_only_confirmation():
@@ -229,8 +253,8 @@ def test_setgroup_with_cached_lessons_sends_only_confirmation():
 
 def test_bind_survives_progress_send_failure():
     """A failed progress notice must not abort the binding itself."""
-    message = FakeMessage(fail_answer_on="⏳")
-    bot = FakeBot()
+    message = FakeMessage()
+    bot = FakeBot(fail_on="⏳")
     message.bot = bot
     schedule_repo = FakeScheduleRepo(has_lessons=False)
     group_chat_repo = FakeGroupChatRepo()
@@ -246,8 +270,10 @@ def test_bind_survives_progress_send_failure():
         )
     )
 
-    # The progress line never arrived, but the chat is still bound.
-    assert not any("⏳" in text for text in message.answers)
+    # The progress line never arrived, but the chat is still bound and the
+    # confirmation (which does not contain the marker) was delivered.
+    assert not any("⏳" in sent["text"] for sent in bot.sent)
+    assert any("успешно привязана" in sent["text"] for sent in bot.sent)
     assert group_chat_repo.upserts == 1
     assert group_chat_repo.stored.group_name == GROUP
     assert parser_scheduler.run_groups_calls == [[GROUP]]

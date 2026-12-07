@@ -93,6 +93,7 @@ async def _reply_ephemeral(
     *,
     receiver_user_id: Optional[int] = None,
     callback: Optional[CallbackQuery] = None,
+    replace_callback_query_message: bool = False,
 ):
     """Answer an admin privately in groups, normally in private chats.
 
@@ -107,6 +108,11 @@ async def _reply_ephemeral(
     ``callback_query_id`` with ``chat_id=None`` and no ``receiver_user_id``.
     Nothing has to resolve the presser's user id, so even an anonymous admin
     (no user id to address) gets an ephemeral answer instead of a public one.
+
+    ``replace_callback_query_message=True`` shows that reply in place of the
+    message whose button was pressed, for the presser only.  It must stay
+    ``False`` for callbacks that originate from an ephemeral message (Bot API
+    10.3): those are edited with the ``edit_ephemeral_*`` methods instead.
     """
     callback_query_id = getattr(callback, "id", None) if callback is not None else None
 
@@ -116,7 +122,8 @@ async def _reply_ephemeral(
             text=text,
             reply_markup=reply_markup,
             ephemeral_message_parameters=EphemeralMessageParameters(
-                callback_query_id=callback_query_id
+                callback_query_id=callback_query_id,
+                replace_callback_query_message=replace_callback_query_message,
             ),
         )
 
@@ -246,7 +253,13 @@ async def _finalize_bind_group(
     if not has_lessons:
         await schedule_repo.set_group_tracked(chosen_group, is_tracked=True)
         try:
-            await message.answer(f"⏳ Расписание для <b>{chosen_group}</b> загружается с сайта ВятГУ...")
+            # Only the requesting admin needs the progress line; the group does
+            # not (and must not see a stale picker being answered publicly).
+            await _reply_ephemeral(
+                message,
+                f"⏳ Расписание для <b>{chosen_group}</b> загружается с сайта ВятГУ...",
+                callback=callback,
+            )
         except Exception as e:
             # A failed progress notice (migrated chat, deleted topic, transient
             # Telegram error) must not leave the chat unbound.
@@ -280,6 +293,11 @@ async def _finalize_bind_group(
 
     topic_str = f"\n💬 <b>Тема (топик):</b> привязано к этой теме (#{chat.topic_id})." if chat.topic_id else ""
 
+    # Replace the public picker with the confirmation for the presser only.
+    # Callbacks from an ephemeral message must be edited instead (Bot API 10.3
+    # requires replace_callback_query_message=False for those).
+    replace_callback_query_message = callback is not None and not _is_ephemeral(message)
+
     await _reply_ephemeral(
         message,
         f"✅ <b>Группа {chosen_group} успешно привязана к чату!</b>\n\n"
@@ -290,6 +308,7 @@ async def _finalize_bind_group(
         f"• <code>/week</code> — расписание на неделю\n"
         f"• <code>/chat_settings</code> — изменить время или отключить рассылку",
         callback=callback,
+        replace_callback_query_message=replace_callback_query_message,
     )
 
 
@@ -540,7 +559,9 @@ async def handle_group_chat_callbacks(
 
     if action == "bind_exact":
         chosen_group = callback_data.value
-        await _delete_panel(callback.message)
+        # Stop the button spinner; the ephemeral answer is keyed by this
+        # callback id, and aiogram requires the callback to be answered.
+        await callback.answer()
         await _finalize_bind_group(
             callback.message,
             chosen_group,

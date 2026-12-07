@@ -245,6 +245,39 @@ def test_callback_bind_confirmation_uses_callback_query_id():
     assert not message.answers, "the confirmation leaked into the group"
 
 
+def test_ephemeral_callback_bind_never_replaces_the_callback_message():
+    """A callback from an ephemeral message must not use replace_callback_query_message."""
+    bot = FakeBot()
+    message = FakeMessage(
+        ephemeral_message_id=9, chat_type="supergroup", user_id=ADMIN_ID
+    )
+    message.bot = bot
+    callback = FakeCallbackQuery(message, user_id=ADMIN_ID)
+    repo = FakeGroupChatRepo(_bound_chat())
+
+    asyncio.run(
+        handle_group_chat_callbacks(
+            callback,
+            GroupChatCb(action="bind_exact", value=GROUP),
+            bot,
+            repo,
+            FakeScheduleRepo(),
+            FakeParserScheduler(),
+        )
+    )
+
+    confirmations = [
+        call
+        for call in _ephemeral_sends(bot)
+        if "успешно привязана" in call["text"]
+    ]
+    assert len(confirmations) == 1
+    params = confirmations[0]["ephemeral_message_parameters"]
+    assert params.replace_callback_query_message is False, (
+        "an ephemeral callback message was replaced instead of edited"
+    )
+
+
 def test_anonymous_admin_callback_reply_stays_ephemeral():
     """No user id means an anonymous admin presser still gets a private answer."""
     bot = FakeBot()
