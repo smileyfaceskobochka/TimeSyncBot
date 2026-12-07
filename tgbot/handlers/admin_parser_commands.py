@@ -24,7 +24,7 @@ async def cmd_parser_status(message: Message, parser_scheduler: ParserSchedulerS
     Показывает детальный статус планировщика парсера.
     Использование: /parser_status
     """
-    status = parser_scheduler.get_status()
+    status = await parser_scheduler.get_status()
 
     text = "🤖 <b>Статус парсера расписаний</b>\n\n"
 
@@ -73,7 +73,7 @@ async def cmd_parser_status(message: Message, parser_scheduler: ParserSchedulerS
 
 @admin_parser_router.callback_query(F.data == "parser_status_refresh")
 async def callback_parser_status_refresh(callback: CallbackQuery, parser_scheduler: ParserSchedulerService):
-    status = parser_scheduler.get_status()
+    status = await parser_scheduler.get_status()
 
     text = "🤖 <b>Статус парсера расписаний</b>\n\n"
 
@@ -132,24 +132,25 @@ async def cmd_parser_run(message: Message, parser_scheduler: ParserSchedulerServ
 
     try:
         await parser_scheduler.run_parser_process()
-
-        status = parser_scheduler.get_status()
-
-        if status['last_status'] == 'success':
-            await message.answer(
-                "✅ <b>Парсер выполнен успешно!</b>\n\n"
-                "Расписание обновлено. Используйте /parser_status для просмотра статистики."
-            )
-        else:
-            await message.answer(
-                "❌ <b>Парсер завершился с ошибкой</b>\n\n"
-                "Проверьте логи сервера для диагностики проблемы."
-            )
     except Exception as e:
         await message.answer(
             f"❌ <b>Ошибка при запуске парсера:</b>\n\n"
             f"<code>{str(e)}</code>\n\n"
             "Проверьте логи сервера."
+        )
+        return
+
+    status = await parser_scheduler.get_status()
+
+    if status['last_status'] == 'success':
+        await message.answer(
+            "✅ <b>Парсер выполнен успешно!</b>\n\n"
+            "Расписание обновлено. Используйте /parser_status для просмотра статистики."
+        )
+    else:
+        await message.answer(
+            "❌ <b>Парсер завершился с ошибкой</b>\n\n"
+            "Проверьте логи сервера для диагностики проблемы."
         )
 
 
