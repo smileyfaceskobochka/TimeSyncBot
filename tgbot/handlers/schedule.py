@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from typing import Optional
 from aiogram import Router, F
 from aiogram.types import CallbackQuery, Message, InlineKeyboardButton
 from aiogram.filters import Command
@@ -114,15 +115,23 @@ async def show_week_calendar(
     callback: CallbackQuery,
     group: str,
     state: FSMContext,
-    selected_date: date = None,
+    selected_date: Optional[date] = None,
 ):
     """Показывает календарь на неделю для выбора даты"""
     from tgbot.keyboards.inline import get_week_calendar_kb
 
+    today = date.today()
+    base_date = today
+    # A date outside today..today+6 gets its own week, so it can be greyed out.
+    if selected_date is not None and not (today <= selected_date <= today + timedelta(days=6)):
+        base_date = selected_date - timedelta(days=selected_date.weekday())
+
     await state.clear()  
     await callback.message.edit_text(
         "📅 <b>Выберите дату:</b>",
-        reply_markup=get_week_calendar_kb(group, selected_date=selected_date),
+        reply_markup=get_week_calendar_kb(
+            group, base_date=base_date, selected_date=selected_date
+        ),
     )
 
 @schedule_router.callback_query(ScheduleNav.filter())

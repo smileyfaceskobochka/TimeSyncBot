@@ -63,6 +63,19 @@ def test_week_calendar_disables_nothing_without_a_selection() -> None:
     assert _disabled(markup) == []
 
 
+def test_week_calendar_disables_the_selected_day_far_from_today() -> None:
+    base = date(2030, 1, 7)
+    selected = base + timedelta(days=2)
+
+    markup = get_week_calendar_kb(
+        "ИВТб-1301-01-00", base_date=base, selected_date=selected
+    )
+
+    disabled = _disabled(markup)
+    assert len(disabled) == 1
+    assert ScheduleNav.unpack(disabled[0].callback_data).current_date == selected.isoformat()
+
+
 def test_free_rooms_calendar_disables_only_the_selected_date() -> None:
     base = date(2026, 12, 7)
     selected = base + timedelta(days=4)
@@ -123,3 +136,25 @@ def test_schedule_hub_disables_nothing_for_another_day() -> None:
     )
 
     assert _disabled(markup) == []
+
+
+def test_schedule_hub_without_date_disables_nothing() -> None:
+    """Screens that show no date ("Выберите период", upload success) must keep
+    the Сегодня button live: it is the only way to open today's schedule."""
+    today = date.today()
+
+    markup = get_schedule_hub_kb("ИВТб-1301-01-00")
+
+    assert _disabled(markup) == []
+
+    today_buttons = [
+        button
+        for button in _buttons(markup)
+        if button.callback_data
+        and button.callback_data.startswith(f"{ScheduleNav.__prefix__}:")
+        and ScheduleNav.unpack(button.callback_data).action == "today"
+    ]
+    assert len(today_buttons) == 1
+    pressed = ScheduleNav.unpack(today_buttons[0].callback_data)
+    assert pressed.current_date == today.isoformat()
+    assert today_buttons[0].text == "• Сегодня •"

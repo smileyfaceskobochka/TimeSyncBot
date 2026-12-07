@@ -210,6 +210,9 @@ def get_schedule_hub_kb(
     rooms_copy_text: Optional[str] = None
 ) -> InlineKeyboardMarkup:
     today = date.today()
+    # ``current_date is None`` means the screen shows no date at all
+    # ("Выберите период", upload success): keep every day button live.
+    shown_date = current_date
     if current_date is None:
         current_date = today
 
@@ -227,7 +230,7 @@ def get_schedule_hub_kb(
         InlineKeyboardButton(
             text="📅 Сегодня" if current_date != today else "• Сегодня •", 
             callback_data=ScheduleNav(action="today", current_date=today.isoformat(), group=group_name).pack(),
-            disabled=DisabledButton() if current_date == today else None,
+            disabled=DisabledButton() if shown_date == today else None,
         ),
         InlineKeyboardButton(
             text=f"{next_d.strftime('%d.%m')} ▶️", 
