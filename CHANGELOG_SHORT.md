@@ -10,3 +10,5 @@
 - Добавлены команда /version и уведомление о новой версии с краткими изменениями.
 
 [Полная история изменений](https://github.com/smileyfaceskobochka/TimeSyncBot/blob/master/CHANGELOG.md)
+
+Приложение-компаньон: https://github.com/smileyfaceskobochka/TimeSyncCompanion
