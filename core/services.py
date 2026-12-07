@@ -109,16 +109,19 @@ class ScheduleService:
         selected_norm = {s.strip().lower() for s in settings.selected_electives if s and s.strip()}
         hidden_norm = {s.strip().lower() for s in settings.hidden_electives if s and s.strip()}
 
-        by_pair: Dict[Optional[int], List[Tuple[Lesson, str]]] = {}
+        # Ключ — (дата, пара): дисциплины по выбору сравниваются только внутри
+        # одного слота. Группировка по номеру пары склеивала разные дни и
+        # скрывала предметы, которые в другой день стояли на этой же паре.
+        by_slot: Dict[Tuple[str, Optional[int]], List[Tuple[Lesson, str]]] = {}
         for l in lessons:
             clean_s, _ = clean_lesson_meta(l)
             p_num = l.pair_number
             if not p_num and l.start_time in config.TIME_SLOTS:
                 p_num = config.TIME_SLOTS[l.start_time]
-            by_pair.setdefault(p_num, []).append((l, clean_s))
+            by_slot.setdefault((str(l.date), p_num), []).append((l, clean_s))
 
         filtered: List[Lesson] = []
-        for _, items in by_pair.items():
+        for _, items in by_slot.items():
             subjs_in_pair = {cs.lower() for _, cs in items if cs}
             has_selected_in_pair = bool(subjs_in_pair & selected_norm)
 
