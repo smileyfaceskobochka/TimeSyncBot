@@ -15,7 +15,7 @@ schedule in Telegram groups and topics.
 ### Students
 - **Schedule for today, tomorrow, the current and the next week** — lesson times, classrooms, teachers and subgroups.
 - **Subgroups** — for lessons split into subgroups, the schedule explicitly shows the subgroup number.
-- **Official schedule and forecast** — data from approved PDFs is marked as official; when no fresh files are available, the bot shows a grid-based forecast and says so.
+- **Official schedule and forecast** — data from approved PDFs is used when available; when it is missing, the bot shows a grid-based forecast and explicitly labels it as non-official.
 - **Electives** — a personal choice of subjects from the «Дисциплины по выбору» block (see [Electives](#electives)).
 - **Favourite groups and teachers** — quick access to schedules without searching again.
 - **Free classrooms** (`/free`) — pick a building, a date and a lesson.
@@ -47,9 +47,9 @@ schedule in Telegram groups and topics.
 - `GET /api/v1/schedule/{group_name}?date=YYYY-MM-DD&days=7` — group schedule (from 1 to 14 days).
 - `GET /api/v1/teachers/search?q=Долженкова` — teacher search.
 - `GET /api/v1/teachers/{teacher_name}/schedule` — teacher schedule.
-- `GET /api/v1/occupancy/buildings` and `/api/v1/occupancy/rooms` — buildings and free classrooms.
+- `GET /api/v1/occupancy/buildings`, `/api/v1/occupancy/available-pairs` and `GET /api/v1/occupancy/free-rooms?building=…&pair=…&date=YYYY-MM-DD` — buildings, available lesson pairs and free classrooms.
 - `GET /api/v1/meetings/free-slots?groups=Group1,Group2` — common free lessons.
-- Public routes can be protected with keys from `API_KEYS` (the `X-API-Key` header); the bot's internal API `/api/v1/internal/*` always requires `BOT_API_KEY`.
+- A key from `API_KEYS` (or `BOT_API_KEY`) in the `X-API-Key` header raises the rate limit; public routes stay open without a key. The bot's internal API `/api/v1/internal/*` is disabled when `BOT_API_KEY` is unset.
 
 ---
 
