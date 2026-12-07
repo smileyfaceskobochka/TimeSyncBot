@@ -6,8 +6,8 @@ API-key-guarded surface used by the Telegram bot.
 
 - Service version: `1.1.0` (`core/version.py`)
 - Base URL: `/api/v1`
-- Content type: `application/json` (except the parser log endpoint, which
-  returns `text/plain`)
+- Content type: `application/json` for every response, including the parser
+  log endpoint (its body is the log text as a JSON string, not `text/plain`)
 - Interactive docs: `/api/v1/docs` (Swagger UI), `/api/v1/redoc`,
   `/api/v1/openapi.json`. These are generated from the application and are
   therefore not described by hand below.
@@ -19,7 +19,7 @@ The examples assume the server listens on `http://localhost:8000`, i.e.
 
 | Surface | Header | Rule |
 | --- | --- | --- |
-| Public, `/api/v1/health` | `X-API-Key` | Optional. Untagged requests work within the anonymous rate limit. A valid key from `API_KEYS` (or `BOT_API_KEY`) raises the limit. |
+| Public, `/api/v1/health` | `X-API-Key` | Not checked: the health route bypasses the key check and rate limiting entirely, with or without a key. |
 | Public, all other routes | `X-API-Key` | Optional for access. When `API_KEYS` is configured, a supplied key that is neither in `API_KEYS` nor equal to `BOT_API_KEY` is rejected with `401 UNAUTHORIZED`. |
 | Internal, `/api/v1/internal/*` | `X-API-Key` | Required and must equal `BOT_API_KEY`. Missing or wrong key: `401`. `BOT_API_KEY` unset: `503` (the internal API is disabled). |
 
@@ -41,8 +41,12 @@ error envelope (`code: RATE_LIMIT_EXCEEDED`, `details.retry_after_seconds`).
 
 ## Conventions
 
-- Dates are `YYYY-MM-DD`. An invalid date on a query parameter is rejected with
-  `400 HTTP_ERROR`; a malformed request is rejected with `422 VALIDATION_ERROR`.
+- Dates are `YYYY-MM-DD`. Public routes validate the query value and reject an
+  invalid date with `400 HTTP_ERROR`. Internal routes (`/api/v1/internal/*`)
+  do not guard `date.fromisoformat`: an unparsable `date`/`date_str` currently
+  produces `500 INTERNAL_SERVER_ERROR` (a known gap, not a contract; send
+  valid dates). A malformed request - wrong type, missing required query or
+  out-of-bounds value - is rejected with `422 VALIDATION_ERROR`.
 - Lesson pairs are integers `1..7`. The standard times are:
   `1` 08:20-09:50, `2` 10:00-11:30, `3` 11:45-13:15, `4` 14:00-15:30,
   `5` 15:45-17:15, `6` 17:20-18:50, `7` 18:55-20:25 (Europe/Moscow).
@@ -50,14 +54,16 @@ error envelope (`code: RATE_LIMIT_EXCEEDED`, `details.retry_after_seconds`).
   be percent-encoded when they contain non-ASCII characters or spaces. Example:
   `/api/v1/schedule/%D0%98%D0%92%D0%A2%D0%B1-1301-06-00?days=3`.
 - When no `date` is given, "today" is the server's local date.
-- Errors always use one envelope:
+- Errors use one envelope. `details` is optional: it is present only for
+  `VALIDATION_ERROR` (the Pydantic error list) and `RATE_LIMIT_EXCEEDED`
+  (`retry_after_seconds`). `UNAUTHORIZED`, `HTTP_ERROR` and
+  `INTERNAL_SERVER_ERROR` carry only `code` and `message`:
 
   ```json
   {
     "error": {
       "code": "HTTP_ERROR",
-      "message": "Human-readable description",
-      "details": null
+      "message": "Human-readable description"
     }
   }
   ```
@@ -122,14 +128,16 @@ Response model for both routes: `GroupSearchResponse`
 
 ### `GET /api/v1/groups`
 
-List all group names present in the lesson database, or search them.
+List the group catalogue, or search tracked groups.
 
 | Query param | Required | Default | Bounds | Meaning |
 | --- | --- | --- | --- | --- |
-| `q` | no | none | any string | Case-insensitive substring filter (Cyrillic supported) |
+| `q` | no | none | any string | Case-insensitive substring filter over tracked group names |
 
-With `q` the result is a filtered list; without it the full sorted catalogue is
-returned. `query` in the response is `null` for the full catalogue.
+Without `q` the route returns every distinct `Lesson.group_name` in the lesson
+database (the full catalogue). With `q` it instead searches `TrackedGroup`
+names - a smaller, curated set - by case-insensitive substring. `query` in the
+response is `null` for the catalogue listing.
 
 ```bash
 curl "$BASE/groups?q=%D0%98%D0%92%D0%A2"
@@ -141,7 +149,7 @@ Dedicated search route with a mandatory query.
 
 | Query param | Required | Default | Bounds | Meaning |
 | --- | --- | --- | --- | --- |
-| `q` | yes | - | `min_length=1` | Case-insensitive substring filter |
+| `q` | yes | - | `min_length=1` | Case-insensitive substring filter over tracked group names |
 
 ```bash
 curl "$BASE/groups/search?q=%D0%98%D0%9D%D0%91"
@@ -259,7 +267,7 @@ Response model: `AvailablePairsResponse` (`building`, `date`,
 | Query param | Required | Default | Bounds | Meaning |
 | --- | --- | --- | --- | --- |
 | `building` | yes | - | non-empty | Building number, e.g. `1`, `14` |
-| `date` | query | no | today | `YYYY-MM-DD` |
+| `date` | no | today | `YYYY-MM-DD` | Target date |
 
 ```bash
 curl "$BASE/occupancy/available-pairs?building=1&date=2026-12-08"
@@ -275,7 +283,7 @@ Free classrooms in a building for one pair. Response model:
 | --- | --- | --- | --- | --- |
 | `building` | yes | - | non-empty | Building number |
 | `pair` | yes | - | `1..7` | Lesson pair index |
-| `date` | query | no | today | `YYYY-MM-DD` |
+| `date` | no | today | `YYYY-MM-DD` | Target date |
 
 ```bash
 curl "$BASE/occupancy/free-rooms?building=1&pair=2&date=2026-12-08"
@@ -292,7 +300,7 @@ to canonical names before comparison. Response model:
 | Query param | Required | Default | Bounds | Meaning |
 | --- | --- | --- | --- | --- |
 | `groups` | yes | - | at least 2 comma-separated names | Groups to compare |
-| `date` | query | no | today | `YYYY-MM-DD` |
+| `date` | no | today | `YYYY-MM-DD` | Target date |
 
 Response: `date`, `groups` (as supplied), `occupied_pairs`, `free_pairs`
 (list of `{pair_number, time}`), `has_common_slots`.
@@ -341,7 +349,9 @@ The three `*_json` fields are JSON-encoded strings, not nested objects.
 `telegram_id` always wins over a `telegram_id` in the body. `field` must be a
 `UserSettings` boolean (`show_teachers`, `show_building`, `show_windows`,
 `notify_daily`, `notify_before_lesson`); `value` is passed as a query parameter.
-`POST /bot-settings/{key}` stores `str(value)`; a missing `value` stores `""`.
+`POST /bot-settings/{key}` stores `str(body.get("value") or "")`, so an
+absent, `false`, `0`, `""` or otherwise falsy value is stored as an empty
+string; other values are stored via `str()`.
 
 ```bash
 curl -H "X-API-Key: $KEY" "$BASE/internal/users"
@@ -504,7 +514,7 @@ curl -X DELETE -H "X-API-Key: $KEY" "$BASE/internal/group-chats/-1001234567890"
 | POST | `/api/v1/internal/parser/run` | none | `{"ok": true}` after a full parser run |
 | POST | `/api/v1/internal/parser/run-groups` | body `{"groups": ["ИВТб", ...]}` | `{"ok": true}`, or `{"ok": false, "error": "no groups provided"}` |
 | POST | `/api/v1/internal/parser/sync-groups` | none | `{"ok": bool}` |
-| GET | `/api/v1/internal/parser/logs` | optional query `tail` (integer, default `20`) | plain-text tail of `bot.log`; empty string when the file is absent |
+| GET | `/api/v1/internal/parser/logs` | optional query `tail` (integer, default `20`) | log tail as a JSON string (`application/json`); empty string when the file is absent |
 
 ```bash
 curl -H "X-API-Key: $KEY" "$BASE/internal/parser/status"
