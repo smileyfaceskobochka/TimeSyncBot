@@ -205,10 +205,71 @@ def test_post_now_is_ephemeral():
 
     confirmations = _ephemeral_sends(bot)
     assert len(confirmations) == 1, "the send-now confirmation was not ephemeral"
-    assert (
-        confirmations[0]["ephemeral_message_parameters"].receiver_user_id == ADMIN_ID
-    )
+    params = confirmations[0]["ephemeral_message_parameters"]
+    assert params.callback_query_id == callback.id
+    assert params.receiver_user_id is None, "a callback reply resolved a user id"
+    assert confirmations[0]["chat_id"] is None, "a callback reply targeted a chat"
     assert not message.answers, "the confirmation leaked into the group"
+
+
+def test_callback_bind_confirmation_uses_callback_query_id():
+    """``bind_exact`` was answered by user id; the callback id is all it needs."""
+    bot = FakeBot()
+    message = FakeMessage(chat_type="supergroup", user_id=ADMIN_ID)
+    message.bot = bot
+    callback = FakeCallbackQuery(message, user_id=ADMIN_ID)
+    repo = FakeGroupChatRepo()
+
+    asyncio.run(
+        handle_group_chat_callbacks(
+            callback,
+            GroupChatCb(action="bind_exact", value=GROUP),
+            bot,
+            repo,
+            FakeScheduleRepo(),
+            FakeParserScheduler(),
+        )
+    )
+
+    assert repo.chat is not None, "the chat was not bound"
+    confirmations = [
+        call
+        for call in _ephemeral_sends(bot)
+        if "успешно привязана" in call["text"]
+    ]
+    assert len(confirmations) == 1, "the binding confirmation was not ephemeral"
+    params = confirmations[0]["ephemeral_message_parameters"]
+    assert params.callback_query_id == callback.id
+    assert params.receiver_user_id is None, "a callback reply resolved a user id"
+    assert confirmations[0]["chat_id"] is None, "a callback reply targeted a chat"
+    assert not message.answers, "the confirmation leaked into the group"
+
+
+def test_anonymous_admin_callback_reply_stays_ephemeral():
+    """No user id means an anonymous admin presser still gets a private answer."""
+    bot = FakeBot()
+    message = FakeMessage(chat_type="supergroup", user_id=1087968824)
+    message.sender_chat = SimpleNamespace(id=message.chat.id)
+    message.bot = bot
+    callback = FakeCallbackQuery(message, user_id=1087968824)
+    repo = FakeGroupChatRepo(_bound_chat())
+
+    asyncio.run(
+        handle_group_chat_callbacks(
+            callback,
+            GroupChatCb(action="send_now"),
+            bot,
+            repo,
+            FakeScheduleRepo(),
+            FakeParserScheduler(),
+        )
+    )
+
+    confirmations = _ephemeral_sends(bot)
+    assert len(confirmations) == 1, "the anonymous admin got no ephemeral reply"
+    params = confirmations[0]["ephemeral_message_parameters"]
+    assert params.callback_query_id == callback.id
+    assert not message.answers, "the anonymous admin got a public reply"
 
 
 def test_ephemeral_panel_callbacks_use_ephemeral_edits():

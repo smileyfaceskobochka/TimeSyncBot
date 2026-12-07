@@ -92,20 +92,34 @@ async def _reply_ephemeral(
     reply_markup: Optional[InlineKeyboardMarkup] = None,
     *,
     receiver_user_id: Optional[int] = None,
+    callback: Optional[CallbackQuery] = None,
 ):
     """Answer an admin privately in groups, normally in private chats.
 
     Group-admin confirmations expose the bound group, the post time and the
     topic id, so in a group they are sent with ``EphemeralMessageParameters``
-    and only the requesting admin sees them.  Callback handlers must pass the
-    presser as ``receiver_user_id``: the message they reply to belongs to the
-    bot, so ``message.from_user`` is not the admin.
+    and only the requesting admin sees them.  Command handlers address the
+    sender with ``receiver_user_id``; a message the bot sent itself (the
+    settings panel) has no admin in ``message.from_user``.
 
-    An anonymous admin has no user id to address (the message is sent by the
-    group itself / GroupAnonymousBot), so those confirmations stay a public
-    reply: it is the only deliverable target, and a failed ephemeral send would
-    otherwise abort the handler after the database write.
+    Callback handlers therefore pass the ``CallbackQuery`` itself: Bot API 10.4
+    lets an ephemeral message be sent as a reply to the callback, keyed by
+    ``callback_query_id`` with ``chat_id=None`` and no ``receiver_user_id``.
+    Nothing has to resolve the presser's user id, so even an anonymous admin
+    (no user id to address) gets an ephemeral answer instead of a public one.
     """
+    callback_query_id = getattr(callback, "id", None) if callback is not None else None
+
+    if callback_query_id:
+        return await message.bot.send_message(
+            chat_id=None,
+            text=text,
+            reply_markup=reply_markup,
+            ephemeral_message_parameters=EphemeralMessageParameters(
+                callback_query_id=callback_query_id
+            ),
+        )
+
     if message.chat.type in ("group", "supergroup") and not _is_anonymous_admin(
         message, receiver_user_id
     ):
@@ -225,7 +239,7 @@ async def _finalize_bind_group(
     schedule_repo: ScheduleRepository,
     parser_scheduler: ParserSchedulerService,
     *,
-    receiver_user_id: Optional[int] = None,
+    callback: Optional[CallbackQuery] = None,
 ):
     # Проверяем наличие занятий в БД, при необходимости загружаем на сервере
     has_lessons = await schedule_repo.has_lessons_for_group(chosen_group)
@@ -275,7 +289,7 @@ async def _finalize_bind_group(
         f"• <code>/tomorrow</code> — пары на завтра\n"
         f"• <code>/week</code> — расписание на неделю\n"
         f"• <code>/chat_settings</code> — изменить время или отключить рассылку",
-        receiver_user_id=receiver_user_id,
+        callback=callback,
     )
 
 
@@ -533,7 +547,7 @@ async def handle_group_chat_callbacks(
             group_chat_repo,
             schedule_repo,
             parser_scheduler,
-            receiver_user_id=callback.from_user.id,
+            callback=callback,
         )
         return
 
@@ -624,7 +638,7 @@ async def handle_group_chat_callbacks(
         await _reply_ephemeral(
             callback.message,
             "✅ Расписание отправлено!",
-            receiver_user_id=callback.from_user.id,
+            callback=callback,
         )
         await callback.answer()
         return

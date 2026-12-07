@@ -139,7 +139,13 @@ class FakeBot:
 class FakeCallbackQuery:
     """A callback query wrapping a :class:`FakeMessage`."""
 
-    def __init__(self, message: FakeMessage | None = None, user_id: int = 42):
+    def __init__(
+        self,
+        message: FakeMessage | None = None,
+        user_id: int = 42,
+        callback_id: str = "callback-1",
+    ):
+        self.id = callback_id
         self.from_user = SimpleNamespace(id=user_id)
         self.message = message if message is not None else FakeMessage()
         self.answers: list[dict] = []
