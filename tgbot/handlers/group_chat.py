@@ -33,6 +33,10 @@ group_chat_router.callback_query.filter(F.message.chat.type.in_({"group", "super
 
 TIME_OPTIONS = ["06:30", "07:00", "07:30", "08:00", "19:00", "20:00", "21:00"]
 
+# Telegram's GroupAnonymousBot: messages sent "on behalf of the group" carry
+# this as ``from_user`` and the group itself as ``sender_chat``.
+GROUP_ANONYMOUS_BOT_ID = 1087968824
+
 
 async def _is_admin(
     bot: Bot, 
@@ -47,7 +51,7 @@ async def _is_admin(
     if sender_chat_id and sender_chat_id == chat_id:
         return True
     # Telegram GroupAnonymousBot user ID
-    if user_id == 1087968824:
+    if user_id == GROUP_ANONYMOUS_BOT_ID:
         return True
     try:
         member = await bot.get_chat_member(chat_id=chat_id, user_id=user_id)
@@ -68,6 +72,20 @@ async def _delete_panel(message: Message):
     return await message.delete()
 
 
+def _is_anonymous_admin(
+    message: Message, receiver_user_id: Optional[int] = None
+) -> bool:
+    """True when the caller speaks for the group, so there is no user to DM."""
+    from_user_id = getattr(message.from_user, "id", None)
+    sender_chat_id = (
+        getattr(message.sender_chat, "id", None) if message.sender_chat else None
+    )
+    return (
+        (sender_chat_id is not None and sender_chat_id == message.chat.id)
+        or GROUP_ANONYMOUS_BOT_ID in (from_user_id, receiver_user_id)
+    )
+
+
 async def _reply_ephemeral(
     message: Message,
     text: str,
@@ -82,8 +100,15 @@ async def _reply_ephemeral(
     and only the requesting admin sees them.  Callback handlers must pass the
     presser as ``receiver_user_id``: the message they reply to belongs to the
     bot, so ``message.from_user`` is not the admin.
+
+    An anonymous admin has no user id to address (the message is sent by the
+    group itself / GroupAnonymousBot), so those confirmations stay a public
+    reply: it is the only deliverable target, and a failed ephemeral send would
+    otherwise abort the handler after the database write.
     """
-    if message.chat.type in ("group", "supergroup"):
+    if message.chat.type in ("group", "supergroup") and not _is_anonymous_admin(
+        message, receiver_user_id
+    ):
         return await message.bot.send_message(
             chat_id=message.chat.id,
             text=text,
@@ -278,7 +303,10 @@ async def cmd_set_topic(
     if subcmd in ["off", "remove", "reset", "clear", "сброс", "откл"]:
         chat.topic_id = None
         await group_chat_repo.upsert_chat(chat)
-        return await message.reply("ℹ️ Привязка к теме снята. Расписание будет отправляться в основной чат.")
+        return await _reply_ephemeral(
+            message,
+            "ℹ️ Привязка к теме снята. Расписание будет отправляться в основной чат.",
+        )
 
     if not message.message_thread_id:
         return await message.reply(

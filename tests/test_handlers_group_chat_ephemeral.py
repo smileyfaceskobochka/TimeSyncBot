@@ -9,6 +9,7 @@ private chats.  The schedule copy that "post now" sends to the group stays a
 normal message.
 """
 import asyncio
+from types import SimpleNamespace
 
 from aiogram.types import EphemeralMessageParameters
 
@@ -135,6 +136,47 @@ def test_settopic_confirmation_is_ephemeral():
     assert "Тема успешно привязана" in sent[0]["text"]
     assert sent[0]["ephemeral_message_parameters"].receiver_user_id == ADMIN_ID
     assert not message.answers, "the topic confirmation leaked into the group"
+
+
+def test_settopic_off_is_ephemeral():
+    bot = FakeBot()
+    message = FakeMessage(
+        text="/settopic off", chat_type="supergroup", user_id=ADMIN_ID
+    )
+    message.bot = bot
+    repo = FakeGroupChatRepo(_bound_chat(topic_id=55))
+
+    asyncio.run(cmd_set_topic(message, bot, repo))
+
+    assert repo.chat.topic_id is None, "the topic binding was not removed"
+    sent = _ephemeral_sends(bot)
+    assert len(sent) == 1, "the topic-reset confirmation was not sent"
+    assert "Привязка к теме снята" in sent[0]["text"]
+    assert sent[0]["ephemeral_message_parameters"].receiver_user_id == ADMIN_ID
+    assert not message.answers, "the topic-reset confirmation leaked into the group"
+
+
+def test_anonymous_admin_falls_back_to_public_reply():
+    """A group-authored message has no user to address: reply publicly."""
+    bot = FakeBot()
+    message = FakeMessage(
+        text=f"/setgroup {GROUP}", chat_type="supergroup", user_id=1087968824
+    )
+    message.sender_chat = SimpleNamespace(id=message.chat.id)
+    message.bot = bot
+    repo = FakeGroupChatRepo()
+
+    asyncio.run(
+        cmd_set_group(message, bot, FakeScheduleRepo(), repo, FakeParserScheduler())
+    )
+
+    assert repo.chat is not None, "the chat was not bound"
+    assert repo.chat.group_name == GROUP
+    assert len(message.answers) == 1, "the anonymous admin got no confirmation"
+    assert "успешно привязана" in message.answers[0]
+    assert not _ephemeral_sends(bot), (
+        "an ephemeral message was addressed to GroupAnonymousBot"
+    )
 
 
 def test_post_now_is_ephemeral():
