@@ -1,7 +1,6 @@
-"""Single source of truth for the bot version.
+"""Single source of the bot/server version.
 
-``pyproject.toml`` mirrors this value and ``tests/test_version.py`` keeps the
-two in sync, so bump the version here and in ``pyproject.toml`` together.
+Mirrored by ``pyproject.toml`` and guarded by ``tests/test_version.py``.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
