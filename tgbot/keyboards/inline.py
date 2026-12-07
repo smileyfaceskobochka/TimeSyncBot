@@ -1,12 +1,27 @@
 from datetime import date, timedelta
 from typing import List, Optional
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton, DisabledButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from tgbot.database.models import User, UserSettings, GroupChat
 from tgbot.config import config
 from tgbot.keyboards.callback_data import GroupSelectCb, ScheduleNav, SettingCb, AdminCallback, FreeRoomsDate, MeetingCb, TeacherNav, GroupChatCb, FeedbackCb, DigestTimeCb, ReminderMinutesCb, ElectiveCb
 def is_admin(user_id: int) -> bool: return user_id in config.ADMIN_IDS
-def get_week_calendar_kb(group: str, base_date: date = None) -> InlineKeyboardMarkup:
+
+
+def _day_button(text: str, callback_data: str, selected: bool = False) -> InlineKeyboardButton:
+    """Day button that greys itself out when it is the day already on screen."""
+    return InlineKeyboardButton(
+        text=text,
+        callback_data=callback_data,
+        disabled=DisabledButton() if selected else None,
+    )
+
+
+def get_week_calendar_kb(
+    group: str,
+    base_date: date = None,
+    selected_date: Optional[date] = None,
+) -> InlineKeyboardMarkup:
     if base_date is None:
         base_date = date.today()
     builder = InlineKeyboardBuilder()
@@ -21,32 +36,39 @@ def get_week_calendar_kb(group: str, base_date: date = None) -> InlineKeyboardMa
             current_date=day.isoformat(), 
             group=group
         ).pack()
-        builder.button(text=label, callback_data=callback)
+        builder.button(
+            text=label,
+            callback_data=callback,
+            disabled=DisabledButton() if day == selected_date else None,
+        )
     
     builder.adjust(2)  
     builder.row(InlineKeyboardButton(text="« Назад", callback_data=ScheduleNav(action="today", current_date=base_date.isoformat(), group=group).pack()))
     return builder.as_markup()
 
 
-def get_free_rooms_date_kb() -> InlineKeyboardMarkup:
+def get_free_rooms_date_kb(selected_date: Optional[date] = None) -> InlineKeyboardMarkup:
     today = date.today()
     tomorrow = today + timedelta(days=1)
     after_tomorrow = today + timedelta(days=2)
 
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(
-            text="Сегодня", 
-            callback_data=FreeRoomsDate(action="select", date=today.isoformat()).pack()
+        _day_button(
+            "Сегодня",
+            FreeRoomsDate(action="select", date=today.isoformat()).pack(),
+            selected=selected_date == today,
         ),
-        InlineKeyboardButton(
-            text="Завтра", 
-            callback_data=FreeRoomsDate(action="select", date=tomorrow.isoformat()).pack()
+        _day_button(
+            "Завтра",
+            FreeRoomsDate(action="select", date=tomorrow.isoformat()).pack(),
+            selected=selected_date == tomorrow,
         ),
-        InlineKeyboardButton(
-            text="Послезавтра", 
-            callback_data=FreeRoomsDate(action="select", date=after_tomorrow.isoformat()).pack()
-        )
+        _day_button(
+            "Послезавтра",
+            FreeRoomsDate(action="select", date=after_tomorrow.isoformat()).pack(),
+            selected=selected_date == after_tomorrow,
+        ),
     )
     builder.row(
         InlineKeyboardButton(
@@ -60,7 +82,10 @@ def get_free_rooms_date_kb() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def get_free_rooms_calendar_kb(base_date: date = None) -> InlineKeyboardMarkup:
+def get_free_rooms_calendar_kb(
+    base_date: date = None,
+    selected_date: Optional[date] = None,
+) -> InlineKeyboardMarkup:
     if base_date is None:
         base_date = date.today()
     builder = InlineKeyboardBuilder()
@@ -70,8 +95,11 @@ def get_free_rooms_calendar_kb(base_date: date = None) -> InlineKeyboardMarkup:
         day = base_date + timedelta(days=i)
         day_str = day.strftime('%d.%m')
         label = f"{day_str} ({weekdays[day.weekday()]})"
-        callback = FreeRoomsDate(action="select", date=day.isoformat()).pack()
-        builder.button(text=label, callback_data=callback)
+        builder.button(
+            text=label,
+            callback_data=FreeRoomsDate(action="select", date=day.isoformat()).pack(),
+            disabled=DisabledButton() if day == selected_date else None,
+        )
     
     builder.adjust(2)
     builder.row(InlineKeyboardButton(text="« Назад", callback_data="free_rooms_start"))
@@ -198,7 +226,8 @@ def get_schedule_hub_kb(
         ),
         InlineKeyboardButton(
             text="📅 Сегодня" if current_date != today else "• Сегодня •", 
-            callback_data=ScheduleNav(action="today", current_date=today.isoformat(), group=group_name).pack()
+            callback_data=ScheduleNav(action="today", current_date=today.isoformat(), group=group_name).pack(),
+            disabled=DisabledButton() if current_date == today else None,
         ),
         InlineKeyboardButton(
             text=f"{next_d.strftime('%d.%m')} ▶️", 

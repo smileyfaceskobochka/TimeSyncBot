@@ -67,10 +67,14 @@ async def process_date_select(
     await callback.answer()
 
 @free_rooms_router.callback_query(FreeRoomsDate.filter(F.action == "custom"))
-async def process_custom_date(callback: CallbackQuery):
+async def process_custom_date(callback: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    selected_date = data.get("target_date")
     await callback.message.edit_text(
         "📅 <b>Выберите дату из списка:</b>",
-        reply_markup=get_free_rooms_calendar_kb()
+        reply_markup=get_free_rooms_calendar_kb(
+            selected_date=date.fromisoformat(selected_date) if selected_date else None
+        )
     )
     await callback.answer()
 
@@ -100,5 +104,5 @@ async def process_pair_select(
             f"✅ <b>Свободные аудитории:</b>\n{rooms_str}"
         )
     
-    await callback.message.edit_text(text, reply_markup=get_free_rooms_date_kb())
+    await callback.message.edit_text(text, reply_markup=get_free_rooms_date_kb(selected_date=target_date))
     await callback.answer()

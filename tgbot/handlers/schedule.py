@@ -110,13 +110,19 @@ async def show_schedule_for_group(
     )
 
 
-async def show_week_calendar(callback: CallbackQuery, group: str, state: FSMContext):
+async def show_week_calendar(
+    callback: CallbackQuery,
+    group: str,
+    state: FSMContext,
+    selected_date: date = None,
+):
     """Показывает календарь на неделю для выбора даты"""
     from tgbot.keyboards.inline import get_week_calendar_kb
 
     await state.clear()  
     await callback.message.edit_text(
-        "📅 <b>Выберите дату:</b>", reply_markup=get_week_calendar_kb(group)
+        "📅 <b>Выберите дату:</b>",
+        reply_markup=get_week_calendar_kb(group, selected_date=selected_date),
     )
 
 @schedule_router.callback_query(ScheduleNav.filter())
@@ -138,7 +144,7 @@ async def navigate_schedule(
 
     
     if callback_data.action == "custom_day":
-        await show_week_calendar(callback, group, state)
+        await show_week_calendar(callback, group, state, selected_date=current)
         return
 
     if callback_data.action in ("week", "next_week"):
