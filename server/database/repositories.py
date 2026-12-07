@@ -1,7 +1,8 @@
 import json
 import logging
 import asyncio
-from datetime import date
+from collections import Counter
+from datetime import date, timedelta
 from typing import Optional, List, Set, Union, Any, Tuple
 
 from sqlalchemy import select, delete, update, func, or_, text, create_engine
@@ -567,10 +568,20 @@ class ScheduleRepository(BaseRepository):
                 logging.info(f"🧹 База: Удалены занятия старше {cutoff_date}")
         await asyncio.to_thread(_sync_cleanup)
 
-    async def get_group_electives(self, group_name: str) -> List[List[str]]:
+    async def get_group_electives(self, group_name: str, window_days: int = 14) -> List[List[str]]:
         """
         Возвращает сгруппированные блоки дисциплин по выбору для группы:
         [[предмет1, предмет2, ...], ...]
+
+        Блок — это набор предметов, которые стоят на одной паре в одном слоте.
+        Правила отбора (иначе выбор в блоке скрывает обязательные предметы):
+        1. Смотрим только занятия периода (по умолчанию «сегодня − 14 дней» и позже),
+           чтобы старые семестры не подмешивали протухшие блоки.
+        2. Набор предметов должен встретиться минимум в двух слотах: разовая
+           аномалия в данных (пересдача, сбой парсера) блоком не считается.
+        3. Слияние по пересечению — только между уже отфильтрованными наборами.
+        Если в текущем периоде блоков нет, повторяем по всей базе (тоже с порогом 2),
+        чтобы меню не пустело в межсеместровье.
         """
         if not group_name:
             return []
@@ -582,34 +593,41 @@ class ScheduleRepository(BaseRepository):
                 stmt = select(Lesson).where(Lesson.group_name == group_name)
                 lessons = list(session.execute(stmt).scalars().all())
 
-            slot_subjects: dict[tuple[str, int], set[str]] = {}
-            for l in lessons:
-                p_num = l.pair_number
-                if not p_num and l.start_time in config.TIME_SLOTS:
-                    p_num = config.TIME_SLOTS[l.start_time]
-                if not p_num:
-                    continue
-                clean_s, _ = clean_lesson_meta(l)
-                if clean_s:
-                    slot_subjects.setdefault((l.date, p_num), set()).add(clean_s)
+            def _collect_slot_sets(min_date: Optional[str]) -> List[Set[str]]:
+                slot_subjects: dict[tuple[str, int], Set[str]] = {}
+                for l in lessons:
+                    if min_date is not None and str(l.date) < min_date:
+                        continue
+                    p_num = l.pair_number
+                    if not p_num and l.start_time in config.TIME_SLOTS:
+                        p_num = config.TIME_SLOTS[l.start_time]
+                    if not p_num:
+                        continue
+                    clean_s, _ = clean_lesson_meta(l)
+                    if clean_s:
+                        slot_subjects.setdefault((l.date, p_num), set()).add(clean_s)
+                return [subjs for subjs in slot_subjects.values() if len(subjs) > 1]
 
-            elective_sets = [subjs for subjs in slot_subjects.values() if len(subjs) > 1]
-            if not elective_sets:
-                return []
+            def _build_blocks(slot_sets: List[Set[str]]) -> List[List[str]]:
+                support = Counter(frozenset(s) for s in slot_sets)
+                blocks: List[Set[str]] = []
+                for s_set in (set(k) for k, count in support.items() if count >= 2):
+                    merged = set(s_set)
+                    remaining: List[Set[str]] = []
+                    for existing in blocks:
+                        if existing & merged:
+                            merged |= existing
+                        else:
+                            remaining.append(existing)
+                    remaining.append(merged)
+                    blocks = remaining
+                return sorted([sorted(b) for b in blocks], key=lambda x: x[0])
 
-            blocks: List[set[str]] = []
-            for s_set in elective_sets:
-                merged = set(s_set)
-                remaining: List[set[str]] = []
-                for existing in blocks:
-                    if existing & merged:
-                        merged |= existing
-                    else:
-                        remaining.append(existing)
-                remaining.append(merged)
-                blocks = remaining
-
-            return sorted([sorted(b) for b in blocks], key=lambda x: x[0])
+            window_start = (date.today() - timedelta(days=window_days)).isoformat()
+            blocks = _build_blocks(_collect_slot_sets(window_start))
+            if not blocks:
+                blocks = _build_blocks(_collect_slot_sets(None))
+            return blocks
 
         return await asyncio.to_thread(_sync_get)
 
