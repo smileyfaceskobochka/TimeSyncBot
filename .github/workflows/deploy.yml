@@ -27,6 +27,8 @@ jobs:
   deploy:
     name: Deploy to production
     runs-on: ubuntu-latest
+    # Production only: a dispatch from a branch must never reach the VPS.
+    if: github.ref == 'refs/heads/master'
 
     steps:
       - name: Check out the repository
@@ -70,7 +72,9 @@ jobs:
         run: |
           tar --exclude=.env --exclude=.git --exclude=data --exclude=logs \
               --exclude=__pycache__ --exclude=.venv --exclude=.superpowers \
-              --exclude=docs/superpowers -czf /tmp/deploy.tgz .
+              --exclude=docs/superpowers --exclude=.pytest_cache \
+              --exclude=.coverage --exclude=junit.xml --exclude=coverage.xml \
+              -czf /tmp/deploy.tgz .
 
       - name: Upload the archive
         env:
@@ -79,6 +83,8 @@ jobs:
         run: |
           scp -i "$HOME/.ssh/deploy_key" \
               -o IdentitiesOnly=yes \
+              -o BatchMode=yes \
+              -o ConnectTimeout=15 \
               -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
               /tmp/deploy.tgz "$VPS_USER@$VPS_HOST:$DEPLOY_DIR/deploy.tgz"
 
@@ -89,6 +95,8 @@ jobs:
         run: |
           ssh -i "$HOME/.ssh/deploy_key" \
               -o IdentitiesOnly=yes \
+              -o BatchMode=yes \
+              -o ConnectTimeout=15 \
               -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
               "$VPS_USER@$VPS_HOST" bash -s -- "$DEPLOY_DIR" <<'REMOTE'
           set -euo pipefail
@@ -102,8 +110,11 @@ jobs:
           tar -xzf deploy.tgz
           docker compose up -d --build
 
+          # /api/health still returns 200 when the database probe fails, so the
+          # body must report status "ok", not merely an HTTP success.
           for _ in $(seq 1 30); do
-            if curl -fsS http://localhost:8000/api/health >/dev/null; then
+            if curl -fsS "http://localhost:${API_PORT:-8000}/api/health" \
+                | grep -q '"status":"ok"'; then
               echo "server is healthy"
               docker compose ps
               exit 0

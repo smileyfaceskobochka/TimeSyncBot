@@ -26,6 +26,33 @@ paths to the repository. The values live only in the operator's environment.
 - Optional: a Caddy container for TLS and public access (see below).
 - `curl` on the VPS for the health poll.
 
+## Continuous integration and deployment
+
+Two GitHub Actions workflows live in `.github/workflows/`:
+
+| Workflow | Trigger | What it does |
+| --- | --- | --- |
+| [`ci.yml`](../.github/workflows/ci.yml) | every push and pull request | Runs `pytest` on Python 3.11 and 3.14, then uploads `junit.xml` and `coverage.xml` |
+| [`deploy.yml`](../.github/workflows/deploy.yml) | manual `workflow_dispatch` first, push to `master` afterwards | Runs the same tests, uploads the archive, releases on the VPS and polls the health endpoint |
+
+Deploy prerequisites, configured once by the operator and never committed:
+
+- Secrets `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` and `VPS_KNOWN_HOSTS`.
+- Optional repository or environment variable `DEPLOY_DIR`; it defaults to
+  `~/TimeSyncBot` on the VPS.
+
+The first deploy is manual. Run `deploy.yml` with `workflow_dispatch` from
+`master`, confirm on the VPS that `docker ps` shows both containers healthy and
+that the running image is the new one, then enable the commented-out
+`push: branches: [master]` trigger in the workflow. Until then nothing deploys
+automatically. The job also refuses to run for any ref other than
+`refs/heads/master`, so a dispatch from a branch never reaches production.
+
+The deploy job runs the test suite itself before touching the VPS, tags the
+current image as `timesync:previous`, rebuilds with Docker Compose and fails the
+run when `/api/health` does not report `status: "ok"` within 60 seconds. It never
+copies or rewrites `<deploy-dir>/.env`.
+
 ## The server `.env` is never overwritten
 
 The archive excludes `.env` and the deployment commands never copy one. Keep it
@@ -42,17 +69,22 @@ Run from the repository root on the workstation:
 
 ```bash
 tar --exclude=.env --exclude=.git --exclude=data --exclude=logs \
-    --exclude=__pycache__ --exclude=.venv -czf deploy.tgz .
+    --exclude=__pycache__ --exclude=.venv --exclude=.superpowers \
+    --exclude=docs/superpowers --exclude=.pytest_cache \
+    --exclude=.coverage --exclude=junit.xml --exclude=coverage.xml \
+    -czf deploy.tgz .
 scp deploy.tgz <vps-user>@<vps-host>:<deploy-dir>/
 ```
 
 The archive carries code, `Dockerfile`, `docker-compose.yml` and docs, but no
-secrets, no local databases and no logs.
+secrets, no local databases, no logs, no scratch planning material and no local
+test artifacts. `deploy.yml` uses the same exclude list.
 
 ## Release on the server
 
-Tag the image that is currently running before rebuilding, so a rollback always
-has a target:
+`deploy.yml` performs these steps automatically. For a manual release, tag the
+image that is currently running before rebuilding, so a rollback always has a
+target:
 
 ```bash
 ssh <vps-user>@<vps-host>
@@ -67,33 +99,32 @@ line and create the tag after the first successful start.
 
 ## Health check
 
-Poll the server until it answers, then confirm both containers:
+Poll the server until it reports a healthy database, then confirm both
+containers:
 
 ```bash
-healthy=0
 for i in $(seq 1 30); do
-  if curl -fsS "http://localhost:8000/api/health" >/dev/null; then
-    healthy=1
+  if curl -fsS "http://localhost:${API_PORT:-8000}/api/health" \
+      | grep -q '"status":"ok"'; then
     echo "server healthy"
-    break
+    docker compose ps
+    exit 0
   fi
   sleep 2
 done
 
-if [ "$healthy" -ne 1 ]; then
-  echo "server did not become healthy after 60 seconds" >&2
-  docker compose ps >&2
-  docker compose logs --tail=50 timesync-server >&2
-  exit 1
-fi
-
-docker compose ps
+echo "server did not become healthy after 60 seconds" >&2
+docker compose ps >&2
+docker compose logs --tail=50 timesync-server >&2
+exit 1
 ```
 
-Use the real `API_PORT` when it is not `8000`. The loop fails the deployment
-instead of continuing when the server never answers. `docker compose ps` should
-show `timesync-server` as `healthy` and `timesync-bot` as `running`. The bot
-starts only after the server passes its healthcheck.
+`/api/health` returns HTTP 200 even when its database probe fails, in which case
+the body reports `status: "degraded"`. The poll therefore requires the `"ok"`
+body, not just a successful request. Use the real `API_PORT` when it is not
+`8000`. `docker compose ps` should show `timesync-server` as `healthy` and
+`timesync-bot` as `running`. The bot starts only after the server passes its
+healthcheck.
 
 ## Restart and rollback
 
@@ -108,8 +139,7 @@ Roll back to the previous image:
 
 ```bash
 cd <deploy-dir>
-docker tag timesync:previous timesync:latest
-docker compose up -d --no-build
+docker tag timesync:previous timesync:latest && docker compose up -d
 ```
 
 Then repeat the health poll. Rollback restores code, not data: the volumes are
@@ -195,9 +225,12 @@ docker compose ps
 ## Deployment checklist
 
 1. `docker tag timesync:latest timesync:previous` on the server.
-2. Build `deploy.tgz` without `.env`, `data`, `logs`, `.venv`.
+2. Build `deploy.tgz` without `.env`, `data`, `logs`, `.venv`, `.superpowers`,
+   `docs/superpowers`, `.pytest_cache`, `.coverage`, `junit.xml` or
+   `coverage.xml`.
 3. Copy the archive to `<deploy-dir>` and unpack it.
 4. `docker compose up -d --build`.
-5. Poll `/api/health` until it answers; confirm `docker compose ps`.
+5. Poll `/api/health` until the body reports `status: "ok"`; confirm
+   `docker compose ps`.
 6. Check bot polling in `docker compose logs timesync-bot`.
 7. Keep the previous image tag until the release has run for a day.
