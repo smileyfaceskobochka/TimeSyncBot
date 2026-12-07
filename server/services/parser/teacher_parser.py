@@ -646,9 +646,11 @@ class TeacherMappingManager:
                     "period": rec.period,
                     "start_date": rec.start_date,
                     "end_date": rec.end_date,
-                    "html_url": rec.html_url,
-                    "xml_url": rec.xml_url,
-                    "url": rec.html_url or rec.xml_url,
+                    # Rows written before the old.vyatsu.ru fix still carry the www
+                    # host; normalise on load so bot buttons and API links work.
+                    "html_url": normalize_report_url(rec.html_url),
+                    "xml_url": normalize_report_url(rec.xml_url),
+                    "url": normalize_report_url(rec.html_url or rec.xml_url),
                     "department": d,
                 }
                 self._dept_to_reports.setdefault(d, []).append(rep)

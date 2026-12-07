@@ -7,7 +7,11 @@ so every URL the parser stores or fetches has to be rewritten to the old host.
 
 from datetime import date
 
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlmodel import SQLModel
 
+from core.models import TeacherCurriculum
 from server.services.parser import teacher_parser
 from server.services.parser.teacher_parser import (
     TeacherMappingManager,
@@ -164,3 +168,33 @@ async def test_fetch_targets_old_host_for_stored_rows(monkeypatch):
     assert requested[0] == OLD_HTML
     assert lessons, "fetching the stored www URL produced no lessons"
     assert lessons[0]["teacher"] == "Мельцов В.Ю."
+
+
+async def test_stored_rows_are_normalised_on_load(tmp_path):
+    """The bot and API render URLs straight from the loaded curriculum."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'curriculum.db'}")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(
+            TeacherCurriculum(
+                teacher="Мельцов В.Ю.",
+                department="Кафедра прикладной математики",
+                period="c 07 12 2026 по 20 12 2026",
+                start_date="2026-12-07",
+                end_date="2026-12-20",
+                html_url=WWW_HTML,
+                xml_url=WWW_XLS,
+                last_updated="2026-12-07",
+            )
+        )
+        session.commit()
+
+    manager = TeacherMappingManager()
+    assert await manager.load_from_db(engine) is True
+
+    curriculum = manager.get_teacher_curriculum("Мельцов В.Ю.")
+    assert len(curriculum) == 1
+    rep = curriculum[0]
+    assert rep["html_url"] == OLD_HTML
+    assert rep["xml_url"] == OLD_XLS
+    assert rep["url"] == OLD_HTML
