@@ -18,6 +18,12 @@ def test_version_matches_pyproject() -> None:
     assert pyproject["project"]["version"] == __version__
 
 
+def test_version_matches_uv_lock() -> None:
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    package = next(p for p in lock["package"] if p["name"] == "timesyncbot")
+    assert package["version"] == __version__
+
+
 def test_detail_changelog_has_current_section() -> None:
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert f"## {__version__}" in text

@@ -59,6 +59,17 @@ def test_ignores_the_link_line_in_bullets() -> None:
     assert "http" not in section
 
 
+def test_keeps_a_bullet_that_starts_with_a_link() -> None:
+    text = (
+        "## 9.9.9 — 2026-12-07\n"
+        "[Инструкция](https://example.com/guide) к обновлению.\n"
+    )
+
+    section = parse_short_release_notes(text, "9.9.9")
+
+    assert "Инструкция" in section
+
+
 def test_build_release_message_contains_version_bullets_and_link() -> None:
     section = parse_short_release_notes(SAMPLE, "1.1.0")
 
@@ -173,6 +184,28 @@ def test_skips_when_version_already_broadcast(monkeypatch) -> None:
     assert delivered == 0
     assert bot.sent == []
     assert repo.updated == []
+
+
+def test_empty_user_list_does_not_mark_version_announced() -> None:
+    repo = FakeBroadcastRepo([])
+    bot = FakeBroadcastBot()
+
+    delivered = asyncio.run(
+        release_notes_service.broadcast_release_notes(bot, repo, VERSION, SECTION)
+    )
+
+    assert delivered == 0
+    assert bot.sent == []
+    assert ("release_notes_version", VERSION) not in repo.updated
+
+    # A restart with users present must still try the broadcast.
+    repo.users = [User(telegram_id=1)]
+    delivered = asyncio.run(
+        release_notes_service.broadcast_release_notes(bot, repo, VERSION, SECTION)
+    )
+
+    assert delivered == 1
+    assert repo.updated[-1] == ("release_notes_version", VERSION)
 
 
 def test_sends_to_users_without_a_group() -> None:

@@ -34,7 +34,7 @@ def parse_short_release_notes(text: str, version: str) -> str:
     bullets = []
     for line in block.group(0).splitlines()[1:]:
         stripped = line.strip()
-        if not stripped or stripped.startswith("["):
+        if not stripped or stripped.startswith("[Полная история"):
             continue
         bullets.append(stripped)
     return "\n".join(bullets).strip()

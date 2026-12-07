@@ -85,6 +85,14 @@ async def broadcast_release_notes(
         if index < len(users) - 1:
             await asyncio.sleep(SEND_DELAY_SECONDS)
 
-    await user_repo.update_setting(SETTING_KEY, version)
+    # Only a real delivery marks the version as announced.  An empty DB or a
+    # failed user lookup must leave the setting untouched so the next start
+    # (when the server is reachable) still tries.
+    if delivered > 0:
+        await user_repo.update_setting(SETTING_KEY, version)
+    else:
+        logger.warning(
+            f"Release notes {version} delivered to nobody; not marking as announced."
+        )
     logger.info(f"Release notes {version} delivered to {delivered}/{len(users)} users.")
     return delivered

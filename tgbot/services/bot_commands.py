@@ -31,6 +31,7 @@ async def setup_bot_metadata(bot: Bot):
             BotCommand(command="meet", description="Общие окна (встречи)"),
             BotCommand(command="favorites", description="⭐ Избранное"),
             BotCommand(command="feedback", description="✍️ Отзыв или предложение"),
+            BotCommand(command="version", description="Версия бота"),
             BotCommand(command="help", description="Справка по боту"),
         ]
         await bot.set_my_commands(private_commands, scope=BotCommandScopeAllPrivateChats())

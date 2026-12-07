@@ -95,7 +95,7 @@ def test_private_scope_is_unchanged(monkeypatch):
 
     private = _commands_for(fake, BotCommandScopeAllPrivateChats)
     assert private is not None, "private command scope was not registered"
-    for command in ("start", "schedule", "search", "teacher", "free", "favorites"):
+    for command in ("start", "schedule", "search", "teacher", "free", "favorites", "version"):
         assert command in private
     for command in ("setgroup", "settopic", "chat_settings"):
         assert command not in private
