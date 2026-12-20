@@ -263,5 +263,5 @@
     ),
   ),
   supervisor-org: "Мельков А.К.",
-  supervisor-univ: "Клюкин В.Л.",
+  supervisor-univ: "Тарасов В.Л.",
 )
