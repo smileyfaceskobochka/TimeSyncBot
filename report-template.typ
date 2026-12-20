@@ -88,18 +88,10 @@
       #set text(size: 14pt, weight: "bold")
       #set par(leading: 0.5em, spacing: 0.5em)
       ОТЧЕТ \
-      #table(
-        columns: (auto, 74mm, auto),
-        stroke: none,
-        inset: (x: 0mm, y: 0pt),
-        align: horizon,
-        [ПО],
-        table.cell(stroke: (bottom: 0.5pt), inset: (bottom: 1.1mm))[#box(height: 3mm)],
-        [ПРАКТИКЕ],
-      )
+      ПО ПРОИЗВОДСТВЕННОЙ ПРАКТИКЕ
     ]
 
-    #v(36.65mm)
+    #v(37.5mm)
 
     // Поля обучающегося: таблица без вертикальных линий, линии — нижние границы ячеек.
     #let caption(t) = text(size: 9pt, style: "italic")[#t]
@@ -166,11 +158,11 @@
         Руководитель \
         практики от организации
       ],
-      table.cell(stroke: (top: 0.5pt))[],
       table.cell[],
-      table.cell(stroke: (top: 0.5pt))[],
       table.cell[],
-      table.cell(stroke: (top: 0.5pt))[],
+      table.cell[],
+      table.cell[],
+      table.cell[],
       // Подписи
       table.cell[],
       table.cell(stroke: (top: 0.5pt), align: center + top, inset: (top: 0.1mm))[#caption[(дата)]],
