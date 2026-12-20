@@ -67,6 +67,7 @@
   direction: "09.03.01, Информатика и вычислительная техника",
   place: "Наименование организации",
   year: "2026",
+  supervisor-univ: "",
   body,
 ) = {
   // --- титульный лист -------------------------------------------------------
@@ -148,7 +149,11 @@
       table.cell[],
       table.cell(stroke: line-bottom)[],
       table.cell[],
-      table.cell(stroke: line-bottom)[],
+      table.cell(stroke: line-bottom, align: center + bottom, inset: (bottom: 0.4mm))[
+        #if supervisor-univ != "" {
+          text(size: 11pt, supervisor-univ)
+        }
+      ],
       // Подписи под линиями
       table.cell[],
       table.cell(align: center + top, inset: (top: 0.1mm))[#caption[(дата)]],
